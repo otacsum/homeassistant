@@ -161,7 +161,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: XTConfigEntry) -> bool:
             device.id
         )
         identifiers: set[tuple[str, str]] = set()
-        if device_registry.async_get_device({(DOMAIN_ORIG, device.id)}) is not None:
+        if device_registry.async_get_devices(identifiers={(DOMAIN_ORIG, device.id)}):
             identifiers.add((DOMAIN_ORIG, device.id))
 
         for domain_identifier in domain_identifiers:
@@ -255,13 +255,35 @@ async def async_setup_entry(hass: HomeAssistant, entry: XTConfigEntry) -> bool:
         None,
         False,
     )
-    multi_manager.device_watcher.report_message(
-        XTDeviceWatcherSpecialDevice.NOT_LINKED_TO_A_DEVICE,
-        f"Xtended Tuya {entry.title} loaded in {datetime.now() - start_time}",
-        XTDeviceWatcherCategory.XT_PERFORMANCE,
-        None,
-        False,
-    )
+
+    #The code hereunder has been removed: 
+    # reason is that you shouldn't instanciate a
+    # device specific part for everyone (even those that don't have the device)
+    # this will have to be reworked to only load alongside the device that uses it
+
+    # Build the fdm5kw valve home/room map for this hub up front, decoupled
+    # from entity spawn. Doing it lazily from a timer-registry entity meant
+    # that any hub whose valves fell back to the bare "Valve" entity never
+    # triggered the walk, leaving that whole hub without home/room names.
+    # Each hub's token_info.uid is its own linked SmartLife account, so
+    # walking per hub unions every account's homes into the shared
+    # LOCATION_MAP. Fire-and-forget and fully guarded: fetching locations
+    # must never block or break setup.
+    # try:
+    #     from .entity_parser.fdm5kw import location_service as _fdm5kw_location
+
+    #     hass.async_create_task(
+    #         _fdm5kw_location.async_ensure_scheduled(hass, multi_manager)
+    #     )
+    # except Exception:  # noqa: BLE001
+    #     LOGGER.debug("fdm5kw: location bootstrap scheduling failed", exc_info=True)
+    # multi_manager.device_watcher.report_message(
+    #     XTDeviceWatcherSpecialDevice.NOT_LINKED_TO_A_DEVICE,
+    #     f"Xtended Tuya {entry.title} loaded in {datetime.now() - start_time}",
+    #     XTDeviceWatcherCategory.XT_PERFORMANCE,
+    #     None,
+    #     False,
+    # )
     return True
 
 async def cleanup_duplicated_devices(
@@ -274,7 +296,7 @@ async def cleanup_duplicated_devices(
     device_registry = dr.async_get(hass)
     entity_registry = er.async_get(hass)
     duplicate_check_table: dict[str, list] = {}
-    for hass_dev_id, device_entry in list(device_registry.devices.items()):
+    for device_entry in device_registry.devices:
         for item in device_entry.identifiers:
             if len(item) > 1:
                 domain = item[0]
@@ -282,14 +304,14 @@ async def cleanup_duplicated_devices(
                 if domain in [DOMAIN, DOMAIN_ORIG]:
                     if device_id not in duplicate_check_table:
                         duplicate_check_table[device_id] = []
-                    if hass_dev_id not in duplicate_check_table[device_id]:
-                        duplicate_check_table[device_id].append(hass_dev_id)
+                    if device_entry.id not in duplicate_check_table[device_id]:
+                        duplicate_check_table[device_id].append(device_entry.id)
                     break
     for device_id in duplicate_check_table:
         remaining_devices = len(duplicate_check_table[device_id])
         if remaining_devices > 1:
             for hass_dev_id in duplicate_check_table[device_id]:
-                if hass_dev_id not in device_registry.devices:
+                if device_registry.async_get(hass_dev_id) is None:
                     continue
                 if remaining_devices > 1:
                     hass_entities = er.async_entries_for_device(
@@ -320,18 +342,22 @@ async def cleanup_device_registry(
     while not are_all_domain_config_loaded(hass, DOMAIN, current_entry):
         await asyncio.sleep(0.1)
     device_registry = dr.async_get(hass)
-    for dev_id, device_entry in list(device_registry.devices.items()):
+    remove_queue: list[str] = []
+    for device_entry in device_registry.devices:
         for item in device_entry.identifiers:
             if not is_device_in_domain_device_maps(
                 hass, [DOMAIN_ORIG, DOMAIN], item, None, True
             ):
-                try:
-                    device_registry.async_remove_device(dev_id)
-                except Exception as e:
-                    LOGGER.warning(
-                        f"Failed to remove device {dev_id} from registry: {e}"
-                    )
+                if device_entry.id not in remove_queue:
+                    remove_queue.append(device_entry.id)
                 break
+    for device_id in remove_queue:
+        try:
+            device_registry.async_remove_device(device_id)
+        except Exception as e:
+            LOGGER.warning(
+                f"Failed to remove device {device_id} from registry: {e}"
+            )
 
 
 def are_all_domain_config_loaded(
@@ -369,9 +395,18 @@ async def async_unload_entry(hass: HomeAssistant, entry: XTConfigEntry) -> bool:
             if tuya.manager.mq is not None:
                 tuya.manager.mq.stop()
             tuya.manager.remove_device_listeners()
-            await XTEventLoopProtector.execute_out_of_event_loop_and_return(
-                tuya.manager.unload
-            )
+            # Intentionally NOT calling tuya.manager.unload() here.
+            # Manager.unload() -> UserRepository.unload() POSTs to Tuya's
+            # "/v1.0/m/token/terminal/expire" endpoint, which revokes this
+            # terminal's session server-side. That is correct when the
+            # config entry is actually being removed (see
+            # async_remove_entry below, which still calls it), but
+            # async_unload_entry also fires on every plain reload (options
+            # change, HA restart, manual "Reload"). Calling the same
+            # server-side logout there invalidates the stored
+            # refresh_token, and a handful of reloads in a row leave the
+            # account requiring a brand new QR login to recover
+            # ("Authentication failed. Please re-authenticate.").
     return unload_ok
 
 

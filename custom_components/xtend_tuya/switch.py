@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 from typing import cast, Any
-from dataclasses import dataclass
+from dataclasses import dataclass, fields
 from tuya_device_handlers.definition.switch import (
-    TuyaSwitchDefinition,
+    SwitchDefinition,
     get_default_definition,
 )
 from homeassistant.const import EntityCategory, Platform
@@ -36,7 +36,7 @@ from .entity import (
 
 
 @dataclass(frozen=True)
-class XTSwitchEntityDescription(TuyaSwitchEntityDescription, frozen_or_thawed=True):
+class XTSwitchEntityDescription(TuyaSwitchEntityDescription):
     override_tuya: bool = False
     dont_send_to_cloud: bool = False
 
@@ -48,14 +48,28 @@ class XTSwitchEntityDescription(TuyaSwitchEntityDescription, frozen_or_thawed=Tr
         device: XTDevice,
         device_manager: MultiManager,
         description: XTSwitchEntityDescription,
-        definition: TuyaSwitchDefinition,
+        definition: SwitchDefinition,
     ) -> XTSwitchEntity:
         return XTSwitchEntity(
             device=device,
             device_manager=device_manager,
-            description=XTSwitchEntityDescription(**description.__dict__),
+            description=XTSwitchEntityDescription(
+                **{
+                    key: value
+                    for key, value in description.__dict__.items()
+                    if key in _XT_SWITCH_FIELDS
+                }
+            ),
             definition=definition,
         )
+
+
+# Core subclasses such as TuyaDeprecatedSwitchEntityDescription carry extra
+# fields (deprecated, breaks_in_ha_version) that XTSwitchEntityDescription
+# does not have, so only copy the fields it knows.
+_XT_SWITCH_FIELDS: frozenset[str] = frozenset(
+    field.name for field in fields(XTSwitchEntityDescription)
+)
 
 
 # All descriptions can be found here. Mostly the Boolean data types in the
@@ -162,6 +176,17 @@ SWITCHES: dict[str, tuple[XTSwitchEntityDescription, ...]] = {
             translation_key="indicator_light",
             entity_category=EntityCategory.CONFIG,
         ),
+        # ZG-205Z uses "led_onoff" instead of "indicator_led"
+        XTSwitchEntityDescription(
+            key=XTDPCode.LED_ONOFF,
+            translation_key="indicator_light",
+            entity_category=EntityCategory.CONFIG,
+        ),
+        XTSwitchEntityDescription(
+            key=XTDPCode.FALSE_BREATH,
+            translation_key="false_breath",
+            entity_category=EntityCategory.CONFIG,
+        ),
     ),
     "jtmspro": (
         XTSwitchEntityDescription(
@@ -236,11 +261,7 @@ SWITCHES: dict[str, tuple[XTSwitchEntityDescription, ...]] = {
             translation_key="clean_time_switch",
             entity_category=EntityCategory.CONFIG,
         ),
-        XTSwitchEntityDescription(
-            key=XTDPCode.CLEANING,
-            translation_key="one_click_cleanup",
-            entity_category=EntityCategory.CONFIG,
-        ),
+        # CLEANING is a momentary action — handled as a button, not a switch
         XTSwitchEntityDescription(
             key=XTDPCode.DEEP_CLEAN,
             translation_key="deep_clean",
@@ -343,6 +364,29 @@ SWITCHES: dict[str, tuple[XTSwitchEntityDescription, ...]] = {
             translation_key="uv",
             entity_category=EntityCategory.CONFIG,
         ),
+        # DOEL ti+TpCTbt-01 specific DPs
+        XTSwitchEntityDescription(
+            key=XTDPCode.SWITCH,
+            translation_key="switch",
+        ),
+        # INDUCTION_CLEAN_2 is a one-shot action — handled as a button, not a switch
+        # Ti+ / DOEL ti+TpCTbt-01 specific DPs
+        XTSwitchEntityDescription(
+            key=XTDPCode.SLEEP_NEW,
+            translation_key="sleep_new",
+            entity_category=EntityCategory.CONFIG,
+        ),
+        XTSwitchEntityDescription(
+            key=XTDPCode.TIME,
+            translation_key="time",
+            entity_category=EntityCategory.CONFIG,
+            entity_registry_enabled_default=False,
+        ),
+        XTSwitchEntityDescription(
+            key=XTDPCode.DEVELOPER_MODE,
+            translation_key="developer_mode",
+            entity_category=EntityCategory.CONFIG,
+        ),
     ),
     "mzj": (),
     "qccdz": (
@@ -357,11 +401,21 @@ SWITCHES: dict[str, tuple[XTSwitchEntityDescription, ...]] = {
             entity_category=EntityCategory.CONFIG,
         ),
     ),
-    # QT-08W Solar Intelligent Water Valve
+    # Smart water valve
     "sfkzq": (
         XTSwitchEntityDescription(
             key=XTDPCode.SWITCH,
             translation_key="valve",
+        ),
+        XTSwitchEntityDescription(
+            key=XTDPCode.SWITCH_1,
+            translation_key="valve",
+            translation_placeholders={},
+        ),
+        XTSwitchEntityDescription(
+            key=XTDPCode.RAIN_SENSOR_SWITCH,
+            translation_key="rain_snow_sensing",
+            entity_category=EntityCategory.CONFIG,
         ),
         XTSwitchEntityDescription(
             key=XTDPCode.WORK_MODE,
@@ -534,7 +588,7 @@ async def async_setup_entry(
         async_add_entities(entities)
         if restrict_dpcode is None:
             hass_data.manager.add_post_setup_callback(
-                XTMultiManagerPostSetupCallbackPriority.PRIORITY_LAST,
+                XTMultiManagerPostSetupCallbackPriority.PRIORITY900,
                 async_add_generic_entities,
                 device_map,
             )
@@ -557,7 +611,7 @@ class XTSwitchEntity(XTEntity, TuyaSwitchEntity):
         device: XTDevice,
         device_manager: MultiManager,
         description: XTSwitchEntityDescription,
-        definition: TuyaSwitchDefinition,
+        definition: SwitchDefinition,
     ) -> None:
         """Init TuyaHaSwitch."""
         super(XTSwitchEntity, self).__init__(
@@ -601,7 +655,7 @@ class XTSwitchEntity(XTEntity, TuyaSwitchEntity):
         device: XTDevice,
         device_manager: MultiManager,
         description: XTSwitchEntityDescription,
-        definition: TuyaSwitchDefinition,
+        definition: SwitchDefinition,
     ) -> XTSwitchEntity:
         if hasattr(description, "get_entity_instance") and callable(
             getattr(description, "get_entity_instance")
@@ -615,6 +669,12 @@ class XTSwitchEntity(XTEntity, TuyaSwitchEntity):
         return XTSwitchEntity(
             device=device,
             device_manager=device_manager,
-            description=XTSwitchEntityDescription(**description.__dict__),
+            description=XTSwitchEntityDescription(
+                **{
+                    key: value
+                    for key, value in description.__dict__.items()
+                    if key in _XT_SWITCH_FIELDS
+                }
+            ),
             definition=definition,
         )

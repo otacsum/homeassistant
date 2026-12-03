@@ -1,4 +1,5 @@
 from __future__ import annotations
+import asyncio
 import requests
 import json
 from datetime import datetime, timedelta
@@ -10,6 +11,9 @@ from webrtc_models import (
 )
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers.issue_registry import (
+    IssueSeverity,
+)
 from ....lib.tuya_iot import (
     AuthType,
     TuyaTokenInfo,
@@ -22,7 +26,6 @@ from .xt_tuya_iot_manager import (
 )
 from ...shared.interface.device_manager import (
     XTDeviceManagerInterface,
-    IssueSeverity,
     WebRTCSendMessage,
 )
 from ...shared.shared_classes import (
@@ -67,6 +70,8 @@ from ....const import (
     XTIRRemoteKeysInformation,
     XTDeviceWatcherCategory,
     XTDeviceWatcherSpecialDevice,
+    XTWebRTCStreamQuality,
+    XTMultiManagerPostSetupCallbackPriority,  # noqa: F401
 )
 
 
@@ -125,9 +130,7 @@ class XTTuyaIOTDeviceManagerInterface(XTDeviceManagerInterface):
                 and config_entry.options[CONF_NO_OPENAPI] is True
             ):
                 return None
-            await self.raise_issue(
-                hass=hass,
-                config_entry=config_entry,
+            self.multi_manager.raise_issue(
                 is_fixable=False,
                 severity=IssueSeverity.WARNING,
                 translation_key="tuya_iot_not_configured",
@@ -141,6 +144,7 @@ class XTTuyaIOTDeviceManagerInterface(XTDeviceManagerInterface):
         auth_type = AuthType(config_entry.options[CONF_AUTH_TYPE])
         token_info = TuyaTokenInfo()
         non_user_api = XTIOTOpenAPI(
+            multi_manager=self.multi_manager,
             endpoint=config_entry.options[CONF_ENDPOINT_OT],
             access_id=config_entry.options[CONF_ACCESS_ID],
             access_secret=config_entry.options[CONF_ACCESS_SECRET],
@@ -149,12 +153,18 @@ class XTTuyaIOTDeviceManagerInterface(XTDeviceManagerInterface):
             non_user_specific_api=True,
         )
         api = XTIOTOpenAPI(
+            multi_manager=self.multi_manager,
             endpoint=config_entry.options[CONF_ENDPOINT_OT],
             access_id=config_entry.options[CONF_ACCESS_ID],
             access_secret=config_entry.options[CONF_ACCESS_SECRET],
             shared_token_info=token_info,
             auth_type=auth_type,
             non_user_specific_api=False,
+        )
+        # self.multi_manager.add_post_setup_callback(XTMultiManagerPostSetupCallbackPriority.PRIORITY999, api.print_request_log)
+        self.multi_manager.add_post_setup_callback(
+            XTMultiManagerPostSetupCallbackPriority.PRIORITY999,
+            self.multi_manager.storage_manager.save_store,
         )
         api.set_dev_channel("hass")
         try:
@@ -188,9 +198,7 @@ class XTTuyaIOTDeviceManagerInterface(XTDeviceManagerInterface):
             )
         except requests.exceptions.RequestException as e:
             LOGGER.error(f"Tuya IOT request didn't work: {e}")
-            await self.raise_issue(
-                hass=hass,
-                config_entry=config_entry,
+            self.multi_manager.raise_issue(
                 is_fixable=False,
                 severity=IssueSeverity.ERROR,
                 translation_key="tuya_iot_failed_request",
@@ -214,9 +222,7 @@ class XTTuyaIOTDeviceManagerInterface(XTDeviceManagerInterface):
                 )
             if user_api_valid is False:
                 LOGGER.error(f"Error validating the USER api: {user_api_valid}")
-            await self.raise_issue(
-                hass=hass,
-                config_entry=config_entry,
+            self.multi_manager.raise_issue(
                 is_fixable=False,
                 severity=IssueSeverity.ERROR,
                 translation_key="tuya_iot_failed_login",
@@ -286,7 +292,7 @@ class XTTuyaIOTDeviceManagerInterface(XTDeviceManagerInterface):
                 device_id, stream_type
             )
 
-    def get_device_registry_identifiers(self) -> list:
+    def get_device_registry_identifiers(self) -> list[str]:
         return [DOMAIN]
 
     def get_domain_identifiers_of_device(self, device_id: str) -> list:
@@ -326,6 +332,34 @@ class XTTuyaIOTDeviceManagerInterface(XTDeviceManagerInterface):
             if device.id not in self.multi_manager.devices_shared:
                 self.multi_manager.devices_shared[device.id] = device
 
+    async def _safe_subscription_test(self, callback, *args) -> bool:
+        """Run a best-effort OpenAPI subscription probe without ever failing setup.
+
+        These probes only decide whether to raise a non-critical "not
+        subscribed" warning. A slow relay call here used to hang setup long
+        enough to be cancelled (asyncio.CancelledError), taking the whole
+        entry down. It only bit accounts that actually own the probed device
+        types (sockets, cameras), so it looked intermittent across hubs on
+        the same install. Bound each probe with a timeout and swallow any
+        error, returning True so no spurious issue is raised and setup
+        always continues. A genuine task cancellation (shutdown) still
+        propagates because CancelledError is a BaseException, not caught here.
+        """
+        try:
+            return await asyncio.wait_for(
+                XTEventLoopProtector.execute_out_of_event_loop_and_return(
+                    callback, *args
+                ),
+                timeout=15,
+            )
+        except Exception as exc:  # noqa: BLE001 - probe is best-effort
+            LOGGER.debug(
+                "Subscription probe %s skipped (%s)",
+                getattr(callback, "__name__", callback),
+                exc,
+            )
+            return True
+
     async def on_loading_finalized(
         self,
         hass: HomeAssistant,
@@ -339,16 +373,12 @@ class XTTuyaIOTDeviceManagerInterface(XTDeviceManagerInterface):
         ):
             # Verify if we are subscribed to the lock service
             if device := multi_manager.device_map.get(lock_device_id, None):
-                test_api = (
-                    await XTEventLoopProtector.execute_out_of_event_loop_and_return(
-                        self.iot_account.device_manager.test_lock_api_subscription,
-                        device,
-                    )
+                test_api = await self._safe_subscription_test(
+                    self.iot_account.device_manager.test_lock_api_subscription,
+                    device,
                 )
                 if not test_api:
-                    await self.raise_issue(
-                        hass=hass,
-                        config_entry=config_entry,
+                    self.multi_manager.raise_issue(
                         is_fixable=False,
                         severity=IssueSeverity.WARNING,
                         translation_key="tuya_iot_lock_not_subscribed",
@@ -364,16 +394,12 @@ class XTTuyaIOTDeviceManagerInterface(XTDeviceManagerInterface):
         ):
             # Verify if we are subscribed to the lock service
             if device := multi_manager.device_map.get(camera_device_id, None):
-                test_api = (
-                    await XTEventLoopProtector.execute_out_of_event_loop_and_return(
-                        self.iot_account.device_manager.test_camera_api_subscription,
-                        device,
-                    )
+                test_api = await self._safe_subscription_test(
+                    self.iot_account.device_manager.test_camera_api_subscription,
+                    device,
                 )
                 if not test_api:
-                    await self.raise_issue(
-                        hass=hass,
-                        config_entry=config_entry,
+                    self.multi_manager.raise_issue(
                         is_fixable=False,
                         severity=IssueSeverity.WARNING,
                         translation_key="tuya_iot_camera_not_subscribed",
@@ -390,15 +416,12 @@ class XTTuyaIOTDeviceManagerInterface(XTDeviceManagerInterface):
         ):
             # Verify if we are subscribed to the lock service
             if device := multi_manager.device_map.get(ir_hub_device_id, None):
-                test_api = (
-                    await XTEventLoopProtector.execute_out_of_event_loop_and_return(
-                        self.iot_account.device_manager.test_ir_api_subscription, device
-                    )
+                test_api = await self._safe_subscription_test(
+                    self.iot_account.device_manager.test_ir_api_subscription,
+                    device,
                 )
                 if not test_api:
-                    await self.raise_issue(
-                        hass=hass,
-                        config_entry=config_entry,
+                    self.multi_manager.raise_issue(
                         is_fixable=False,
                         severity=IssueSeverity.WARNING,
                         translation_key="tuya_iot_ir_not_subscribed",
@@ -416,14 +439,12 @@ class XTTuyaIOTDeviceManagerInterface(XTDeviceManagerInterface):
             # Verify if we are subscribed to the energy statistic service
             for device_id in energy_sensor_entities:
                 if device := multi_manager.device_map.get(device_id, None):
-                    test_api = await XTEventLoopProtector.execute_out_of_event_loop_and_return(
+                    test_api = await self._safe_subscription_test(
                         self.iot_account.device_manager.test_sensor_energy_statistic_api_subscription,
                         device,
                     )
                     if not test_api:
-                        await self.raise_issue(
-                            hass=hass,
-                            config_entry=config_entry,
+                        self.multi_manager.raise_issue(
                             is_fixable=False,
                             severity=IssueSeverity.WARNING,
                             translation_key="tuya_iot_sensor_energy_stat_not_subscribed",
@@ -723,16 +744,25 @@ class XTTuyaIOTDeviceManagerInterface(XTDeviceManagerInterface):
                 return self.iot_account.device_manager.api.get(url, params)
             case "POST":
                 return self.iot_account.device_manager.api.post(url, params)
+            case "DELETE":
+                return self.iot_account.device_manager.api.delete(url, params)
         return None
 
     def get_webrtc_sdp_answer(
-        self, device_id: str, session_id: str, sdp_offer: str, channel: str
+        self,
+        device_id: str,
+        session_id: str,
+        sdp_offer: str,
+        requested_quality: XTWebRTCStreamQuality,
     ) -> str | None:
         if self.iot_account is None:
             return None
         return (
             self.iot_account.device_manager.ipc_manager.webrtc_manager.get_sdp_answer(
-                device_id, session_id, sdp_offer, channel
+                device_id,
+                session_id,
+                sdp_offer,
+                requested_quality,
             )
         )
 
@@ -792,16 +822,17 @@ class XTTuyaIOTDeviceManagerInterface(XTDeviceManagerInterface):
         send_message: WebRTCSendMessage,
         device: XTDevice,
         hass: HomeAssistant,
+        stream_quality: XTWebRTCStreamQuality,
     ) -> None:
         if self.iot_account is None:
             return None
-        XTEventLoopProtector.execute_out_of_event_loop(
-            self.iot_account.device_manager.ipc_manager.webrtc_manager.async_handle_async_webrtc_offer,
+        await self.iot_account.device_manager.ipc_manager.webrtc_manager.async_handle_async_webrtc_offer(
             offer_sdp,
             session_id,
             send_message,
             device,
             hass,
+            stream_quality,
         )
 
     async def async_on_webrtc_candidate(
@@ -835,7 +866,7 @@ class XTTuyaIOTDeviceManagerInterface(XTDeviceManagerInterface):
         )
 
     def set_webrtc_resolution(
-        self, session_id: str, resolution: int, device: XTDevice
+        self, session_id: str, resolution: XTWebRTCStreamQuality, device: XTDevice
     ) -> None:
         if self.iot_account is None:
             return None

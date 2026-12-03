@@ -15,17 +15,12 @@ from ..shared_classes import (
 import custom_components.xtend_tuya.multi_manager.multi_manager as mm
 import custom_components.xtend_tuya.multi_manager.shared.shared_classes as shared
 from ....const import (
-    DOMAIN,
-    LOGGER,
     XTDeviceSourcePriority,
     XTIRHubInformation,
     XTIRRemoteInformation,
     XTIRRemoteKeysInformation,
     XTLockingMechanism,
-)
-from homeassistant.helpers.issue_registry import (
-    IssueSeverity,
-    async_create_issue,
+    XTWebRTCStreamQuality,
 )
 
 
@@ -108,7 +103,7 @@ class XTDeviceManagerInfraRedInterface(ABC):
 
 class XTDeviceManagerIPCameraInterface(ABC):
     def get_webrtc_sdp_answer(
-        self, device_id: str, session_id: str, sdp_offer: str, channel: str
+        self, device_id: str, session_id: str, sdp_offer: str, requested_quality: XTWebRTCStreamQuality
     ) -> str | None:
         return None
 
@@ -135,6 +130,7 @@ class XTDeviceManagerIPCameraInterface(ABC):
         send_message: WebRTCSendMessage,
         device: shared.XTDevice,
         hass: HomeAssistant,
+        stream_quality: XTWebRTCStreamQuality,
     ) -> None:
         return None
 
@@ -149,7 +145,7 @@ class XTDeviceManagerIPCameraInterface(ABC):
         return None
 
     def set_webrtc_resolution(
-        self, session_id: str, resolution: int, device: shared.XTDevice
+        self, session_id: str, resolution: XTWebRTCStreamQuality, device: shared.XTDevice
     ) -> None:
         return None
 
@@ -236,7 +232,7 @@ class XTDeviceManagerMultiManagerManagementInterface(ABC):
         pass
 
     @abstractmethod
-    def get_device_registry_identifiers(self) -> list:
+    def get_device_registry_identifiers(self) -> list[str]:
         return []
 
     def on_post_setup(self):
@@ -249,32 +245,6 @@ class XTDeviceManagerMultiManagerManagementInterface(ABC):
         multi_manager: mm.MultiManager,
     ) -> None:
         return None
-
-    async def raise_issue(
-        self,
-        hass: HomeAssistant,
-        config_entry: XTConfigEntry,
-        is_fixable: bool,
-        severity: IssueSeverity,
-        translation_key: str,
-        translation_placeholders: dict[str, Any],
-        learn_more_url: str | None = None,
-    ):
-        try:
-            async_create_issue(
-                hass=hass,
-                domain=DOMAIN,
-                issue_domain=DOMAIN,
-                issue_id=f"{config_entry.entry_id}_{translation_key}",
-                is_fixable=is_fixable,
-                severity=severity,
-                translation_key=translation_key,
-                translation_placeholders=translation_placeholders,
-                learn_more_url=learn_more_url,
-            )
-        except Exception as e:
-            # Prevent failure for any reason on this method
-            LOGGER.error(f"Exception raised during raise_issue: {e}")
 
 
 class XTDeviceManagerInterface(

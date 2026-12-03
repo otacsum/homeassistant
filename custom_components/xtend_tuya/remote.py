@@ -6,6 +6,8 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.components.remote import (
     RemoteEntity,
     RemoteEntityDescription,
+)
+from homeassistant.components.remote.const import (
     RemoteEntityFeature,
     ATTR_TIMEOUT,
 )
@@ -23,6 +25,7 @@ from .const import (
     XTIRRemoteInformation,
     XTIRRemoteKeysInformation,
     LOGGER,
+    IR_HUB_CATEGORY_LIST,
 )
 from .util import (
     restrict_descriptor_category,
@@ -64,10 +67,6 @@ class XTRemoteEntityDescription(RemoteEntityDescription):
 
 
 REMOTES: dict[str, tuple[XTRemoteEntityDescription, ...]] = {}
-IR_HUB_CATEGORY_LIST: list[str] = [
-    "wnykq",
-]
-
 
 async def async_setup_entry(
     hass: HomeAssistant, entry: XTConfigEntry, async_add_entities: AddEntitiesCallback

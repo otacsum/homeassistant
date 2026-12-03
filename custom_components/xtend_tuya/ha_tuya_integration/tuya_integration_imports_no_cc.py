@@ -1,10 +1,9 @@
+import tuya_sharing.strategy_repo  # noqa: F401
 from ..lib.tuya_sharing import strategy_repo  # noqa: F401
-from homeassistant.components.alarm_control_panel import (
-    AlarmControlPanelEntityDescription as TuyaAlarmControlPanelEntityDescription,  # noqa: F401
-)
 from homeassistant.components.tuya.alarm_control_panel import (
     ALARM as ALARM_TUYA,  # noqa: F401
     TuyaAlarmEntity as TuyaAlarmEntity,
+    TuyaAlarmControlPanelEntityDescription as TuyaAlarmControlPanelEntityDescription,  # noqa: F811
 )
 from homeassistant.components.tuya.binary_sensor import (
     BINARY_SENSORS as BINARY_SENSORS_TUYA,  # noqa: F401
@@ -12,16 +11,15 @@ from homeassistant.components.tuya.binary_sensor import (
     TuyaBinarySensorEntityDescription as TuyaBinarySensorEntityDescription,
 )
 import homeassistant.components.tuya.binary_sensor as binary_sensor  # noqa: F401
-from homeassistant.components.button import (
-    ButtonEntityDescription as TuyaButtonEntityDescription,  # noqa: F401
-)
 from homeassistant.components.tuya.button import (
     BUTTONS as BUTTONS_TUYA,  # noqa: F401
     TuyaButtonEntity as TuyaButtonEntity,
+    TuyaButtonEntityDescription as TuyaButtonEntityDescription,  # noqa: F811
 )
 from homeassistant.components.tuya.camera import (
     CAMERAS as CAMERAS_TUYA,  # noqa: F401
     TuyaCameraEntity as TuyaCameraEntity,
+    TuyaCameraEntityDescription as TuyaCameraEntityDescription,
 )
 from homeassistant.components.tuya.climate import (
     CLIMATE_DESCRIPTIONS as CLIMATE_DESCRIPTIONS_TUYA,  # noqa: F401
@@ -41,10 +39,20 @@ from homeassistant.components.tuya.event import (
     TuyaEventEntity as TuyaEventEntity,
     TuyaEventEntityDescription as TuyaEventEntityDescription,
 )
-from homeassistant.components.tuya.fan import (
-    FANS as FANS_TUYA,  # noqa: F401
-    TuyaFanEntity as TuyaFanEntity,
-)
+# HA core renamed `TUYA_SUPPORT_TYPE` → `FANS` in homeassistant.components.tuya.fan
+# (consistent with EVENTS/HUMIDIFIERS/LIGHTS naming). Older HA installs still
+# export the legacy name, so try the new one first and fall back.
+try:
+    from homeassistant.components.tuya.fan import (
+        FANS as FANS_TUYA,
+        TuyaFanEntity as TuyaFanEntity,
+        TuyaFanEntityDescription as TuyaFanEntityDescription,
+    )
+except ImportError:
+    from homeassistant.components.tuya.fan import (  # type: ignore[no-redef]
+        TUYA_SUPPORT_TYPE as FANS_TUYA,  # noqa: F401 # type: ignore
+        TuyaFanEntity as TuyaFanEntity,
+    )
 from homeassistant.components.tuya.humidifier import (
     HUMIDIFIERS as HUMIDIFIERS_TUYA,  # noqa: F401
     TuyaHumidifierEntity as TuyaHumidifierEntity,
@@ -55,41 +63,35 @@ from homeassistant.components.tuya.light import (
     TuyaLightEntity as TuyaLightEntity,
     TuyaLightEntityDescription as TuyaLightEntityDescription,
 )
-from homeassistant.components.number import (
-    NumberEntityDescription as TuyaNumberEntityDescription,  # noqa: F401
-)
 from homeassistant.components.tuya.number import (
     NUMBERS as NUMBERS_TUYA,  # noqa: F401
     TuyaNumberEntity as TuyaNumberEntity,
-)
-from homeassistant.components.select import (
-    SelectEntityDescription as TuyaSelectEntityDescription,  # noqa: F401
+    TuyaNumberEntityDescription as TuyaNumberEntityDescription,
 )
 from homeassistant.components.tuya.select import (
     SELECTS as SELECTS_TUYA,  # noqa: F401
     TuyaSelectEntity as TuyaSelectEntity,
+    TuyaSelectEntityDescription as TuyaSelectEntityDescription,
 )
 from homeassistant.components.tuya.sensor import (
     SENSORS as SENSORS_TUYA,  # noqa: F401
     TuyaSensorEntity as TuyaSensorEntity,
     TuyaSensorEntityDescription as TuyaSensorEntityDescription,
 )
-from homeassistant.components.siren import (
-    SirenEntityDescription as TuyaSirenEntityDescription,  # noqa: F401
-)
 from homeassistant.components.tuya.siren import (
     SIRENS as SIRENS_TUYA,  # noqa: F401
     TuyaSirenEntity as TuyaSirenEntity,
-)
-from homeassistant.components.switch import (
-    SwitchEntityDescription as TuyaSwitchEntityDescription,  # noqa: F401
+    TuyaSirenEntityDescription as TuyaSirenEntityDescription,
 )
 from homeassistant.components.tuya.switch import (
     SWITCHES as SWITCHES_TUYA,  # noqa: F401
     TuyaSwitchEntity as TuyaSwitchEntity,
+    TuyaSwitchEntityDescription as TuyaSwitchEntityDescription,
 )
 from homeassistant.components.tuya.vacuum import (
     TuyaVacuumEntity as TuyaVacuumEntity,
+    TuyaVacuumEntityDescription as TuyaVacuumEntityDescription,
+    VACUUMS as VACUUMS_TUYA,  # noqa: F401
 )
 import homeassistant.components.tuya as tuya_integration  # noqa: F401
 import homeassistant.components.tuya.coordinator as tuya_coordinator  # noqa: F401
@@ -111,6 +113,7 @@ from homeassistant.components.tuya.const import (
 )
 from homeassistant.components.tuya.entity import (
     TuyaEntity as TuyaEntity,
+    TuyaEntityDescription as TuyaEntityDescription,
 )
 
 from tuya_device_handlers.const import (
@@ -134,7 +137,6 @@ from tuya_device_handlers.type_information import (
 )
 
 from tuya_device_handlers.device_wrapper.common import (
-    _should_log_warning as tuya_type_information_should_log_warning,  # noqa: F401
     DPCodeWrapper as TuyaDPCodeWrapper,  # noqa: F401
     DPCodeTypeInformationWrapper as TuyaDPCodeTypeInformationWrapper,  # noqa: F401
     DPCodeBooleanWrapper as TuyaDPCodeBooleanWrapper,  # noqa: F401

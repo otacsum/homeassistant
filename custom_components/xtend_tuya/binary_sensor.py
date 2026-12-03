@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 from dataclasses import dataclass
-from typing import cast
-from homeassistant.components.binary_sensor import (
+from typing import cast, Callable
+from homeassistant.components.binary_sensor.const import (
     BinarySensorDeviceClass,
 )
 from homeassistant.const import EntityCategory, Platform
@@ -13,7 +13,7 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.util.json import json_loads
 
 from tuya_device_handlers.definition.binary_sensor import (
-    TuyaBinarySensorDefinition,
+    BinarySensorDefinition,
     get_default_definition,
 )
 
@@ -60,12 +60,14 @@ class XTBinarySensorEntityDescription(TuyaBinarySensorEntityDescription):
     # duplicate the entity if handled by another integration
     ignore_other_dp_code_handler: bool = False
 
+    is_on: Callable | None = None
+
     def get_entity_instance(
         self,
         device: XTDevice,
         device_manager: MultiManager,
         description: XTBinarySensorEntityDescription,
-        definition: TuyaBinarySensorDefinition,
+        definition: BinarySensorDefinition,
     ) -> XTBinarySensorEntity:
         return XTBinarySensorEntity(
             device=device,
@@ -174,72 +176,105 @@ BINARY_SENSORS: dict[str, tuple[XTBinarySensorEntityDescription, ...]] = {
             translation_key="store_full_notify",
             entity_registry_enabled_default=True,
         ),
+        # Ti+ / DOEL ti+TpCTbt-01: fires true when auto-clean cycle completes
+        XTBinarySensorEntityDescription(
+            key=XTDPCode.IN_CLEAN,
+            translation_key="in_clean",
+            entity_category=EntityCategory.DIAGNOSTIC,
+            entity_registry_enabled_default=False,
+        ),
+        # Ti+ / DOEL ti+TpCTbt-01: scheduled clean triggered flag
+        XTBinarySensorEntityDescription(
+            key=XTDPCode.DP_TIME_CLEAR_FLAG,
+            translation_key="dp_time_clear_flag",
+            entity_category=EntityCategory.DIAGNOSTIC,
+            entity_registry_enabled_default=False,
+        ),
     ),
-    # QT-08W Solar Intelligent Water Valve
-    # "sfkzq": (
-    #     XTBinarySensorEntityDescription(
-    #         key=XTDPCode.MALFUNCTION,
-    #         translation_key="error",
-    #         device_class=BinarySensorDeviceClass.PROBLEM,
-    #         entity_category=EntityCategory.DIAGNOSTIC,
-    #         is_on=lambda x: None if x is None else x != 0,
-    #     ),
-    #     XTBinarySensorEntityDescription(
-    #         key=f"{XTDPCode.MALFUNCTION}_0",
-    #         dpcode=XTDPCode.MALFUNCTION,
-    #         translation_key="error_flow_meter",
-    #         device_class=BinarySensorDeviceClass.PROBLEM,
-    #         entity_category=EntityCategory.DIAGNOSTIC,
-    #         is_on=lambda x: None if x is None else (x >> 0) & 1,
-    #     ),
-    #     XTBinarySensorEntityDescription(
-    #         key=f"{XTDPCode.MALFUNCTION}_1",
-    #         dpcode=XTDPCode.MALFUNCTION,
-    #         translation_key="error_valve_low_battery",
-    #         device_class=BinarySensorDeviceClass.BATTERY,
-    #         entity_category=EntityCategory.DIAGNOSTIC,
-    #         is_on=lambda x: None if x is None else (x >> 1) & 1,
-    #     ),
-    #     XTBinarySensorEntityDescription(
-    #         key=f"{XTDPCode.MALFUNCTION}_2",
-    #         dpcode=XTDPCode.MALFUNCTION,
-    #         translation_key="error_sensor_low_battery",
-    #         device_class=BinarySensorDeviceClass.BATTERY,
-    #         entity_category=EntityCategory.DIAGNOSTIC,
-    #         is_on=lambda x: None if x is None else (x >> 2) & 1,
-    #     ),
-    #     XTBinarySensorEntityDescription(
-    #         key=f"{XTDPCode.MALFUNCTION}_3",
-    #         dpcode=XTDPCode.MALFUNCTION,
-    #         translation_key="error_sensor_offline",
-    #         device_class=BinarySensorDeviceClass.PROBLEM,
-    #         entity_category=EntityCategory.DIAGNOSTIC,
-    #         is_on=lambda x: None if x is None else (x >> 3) & 1,
-    #     ),
-    #     XTBinarySensorEntityDescription(
-    #         key=f"{XTDPCode.MALFUNCTION}_4",
-    #         dpcode=XTDPCode.MALFUNCTION,
-    #         translation_key="error_water_shortage",
-    #         device_class=BinarySensorDeviceClass.PROBLEM,
-    #         entity_category=EntityCategory.DIAGNOSTIC,
-    #         is_on=lambda x: None if x is None else (x >> 4) & 1,
-    #     ),
-    #     XTBinarySensorEntityDescription(
-    #         key=f"{XTDPCode.MALFUNCTION}_5",
-    #         dpcode=XTDPCode.MALFUNCTION,
-    #         translation_key="error_other",
-    #         device_class=BinarySensorDeviceClass.PROBLEM,
-    #         entity_category=EntityCategory.DIAGNOSTIC,
-    #         is_on=lambda x: None if x is None else (x >> 5) & 1,
-    #     ),
-    #     XTBinarySensorEntityDescription(
-    #         key=XTDPCode.VBAT_STATE,
-    #         translation_key="battery_charging",
-    #         device_class=BinarySensorDeviceClass.BATTERY_CHARGING,
-    #         entity_category=EntityCategory.DIAGNOSTIC,
-    #         is_on=lambda x: None if x is None else x > 127,
-    #     ),
-    # ),
+    # Smart water valve
+    "sfkzq": (
+        XTBinarySensorEntityDescription(
+            key=XTDPCode.MALFUNCTION,
+            translation_key="error",
+            device_class=BinarySensorDeviceClass.PROBLEM,
+            entity_category=EntityCategory.DIAGNOSTIC,
+            is_on=lambda x: None if x is None else x != 0,
+        ),
+        XTBinarySensorEntityDescription(
+            key=f"{XTDPCode.MALFUNCTION}_0",
+            dpcode=XTDPCode.MALFUNCTION,
+            translation_key="error_flow_meter",
+            device_class=BinarySensorDeviceClass.PROBLEM,
+            entity_category=EntityCategory.DIAGNOSTIC,
+            is_on=lambda x: None if x is None else (x >> 0) & 1,
+        ),
+        XTBinarySensorEntityDescription(
+            key=f"{XTDPCode.MALFUNCTION}_1",
+            dpcode=XTDPCode.MALFUNCTION,
+            translation_key="error_valve_low_battery",
+            device_class=BinarySensorDeviceClass.PROBLEM,
+            entity_category=EntityCategory.DIAGNOSTIC,
+            is_on=lambda x: None if x is None else (x >> 1) & 1,
+        ),
+        XTBinarySensorEntityDescription(
+            key=f"{XTDPCode.MALFUNCTION}_2",
+            dpcode=XTDPCode.MALFUNCTION,
+            translation_key="error_sensor_low_battery",
+            device_class=BinarySensorDeviceClass.PROBLEM,
+            entity_category=EntityCategory.DIAGNOSTIC,
+            is_on=lambda x: None if x is None else (x >> 2) & 1,
+        ),
+        XTBinarySensorEntityDescription(
+            key=f"{XTDPCode.MALFUNCTION}_3",
+            dpcode=XTDPCode.MALFUNCTION,
+            translation_key="error_sensor_offline",
+            device_class=BinarySensorDeviceClass.PROBLEM,
+            entity_category=EntityCategory.DIAGNOSTIC,
+            is_on=lambda x: None if x is None else (x >> 3) & 1,
+        ),
+        XTBinarySensorEntityDescription(
+            key=f"{XTDPCode.MALFUNCTION}_4",
+            dpcode=XTDPCode.MALFUNCTION,
+            translation_key="error_water_shortage",
+            device_class=BinarySensorDeviceClass.PROBLEM,
+            entity_category=EntityCategory.DIAGNOSTIC,
+            is_on=lambda x: None if x is None else (x >> 4) & 1,
+        ),
+        XTBinarySensorEntityDescription(
+            key=XTDPCode.WATER_STATE,
+            translation_key="error_water_shortage",
+            device_class=BinarySensorDeviceClass.PROBLEM,
+            entity_category=EntityCategory.DIAGNOSTIC,
+            is_on=lambda x: None if x is None else x == "alarm",
+        ),
+        XTBinarySensorEntityDescription(
+            key=f"{XTDPCode.MALFUNCTION}_5",
+            dpcode=XTDPCode.MALFUNCTION,
+            translation_key="error_other",
+            device_class=BinarySensorDeviceClass.PROBLEM,
+            entity_category=EntityCategory.DIAGNOSTIC,
+            is_on=lambda x: None if x is None else (x >> 5) & 1,
+        ),
+        XTBinarySensorEntityDescription(
+            key=XTDPCode.VBAT_STATE,
+            translation_key="battery_charging",
+            device_class=BinarySensorDeviceClass.BATTERY_CHARGING,
+            entity_category=EntityCategory.DIAGNOSTIC,
+            is_on=lambda x: None if x is None else x > 127,
+        ),
+        XTBinarySensorEntityDescription(
+            key=XTDPCode.CHARGING,
+            translation_key="battery_charging",
+            device_class=BinarySensorDeviceClass.BATTERY_CHARGING,
+            entity_category=EntityCategory.DIAGNOSTIC,
+        ),
+        XTBinarySensorEntityDescription(
+            key=XTDPCode.RAIN_SENSOR_STATE,
+            translation_key="rain_snow",
+            device_class=BinarySensorDeviceClass.MOISTURE,
+            is_on=lambda x: None if x is None else x == "rain",
+        ),
+    ),
     "smd": (
         XTBinarySensorEntityDescription(
             key=XTDPCode.OFF,
@@ -264,7 +299,7 @@ BINARY_SENSORS["jtmsbh"] = BINARY_SENSORS["jtmspro"]
 def xt_get_default_definition(
     device: XTDevice,
     description: XTBinarySensorEntityDescription,
-) -> TuyaBinarySensorDefinition | None:
+) -> BinarySensorDefinition | None:
     return get_default_definition(
         device=device,
         dpcode=description.dpcode or description.key,
@@ -459,7 +494,7 @@ async def async_setup_entry(
         async_add_entities(entities)
         if restrict_dpcode is None:
             hass_data.manager.add_post_setup_callback(
-                XTMultiManagerPostSetupCallbackPriority.PRIORITY_LAST,
+                XTMultiManagerPostSetupCallbackPriority.PRIORITY900,
                 async_add_generic_entities,
                 device_map,
             )
@@ -476,14 +511,14 @@ async def async_setup_entry(
 class XTBinarySensorEntity(XTEntity, TuyaBinarySensorEntity):
     """XT Binary Sensor Entity."""
 
-    _entity_description: XTBinarySensorEntityDescription
+    entity_description: XTBinarySensorEntityDescription
 
     def __init__(
         self,
         device: XTDevice,
         device_manager: MultiManager,
         description: XTBinarySensorEntityDescription,
-        definition: TuyaBinarySensorDefinition,
+        definition: BinarySensorDefinition,
     ) -> None:
         """Init Tuya binary sensor."""
         super(XTBinarySensorEntity, self).__init__(
@@ -500,13 +535,18 @@ class XTBinarySensorEntity(XTEntity, TuyaBinarySensorEntity):
         )
         self.device = device
         self.device_manager = device_manager
-        self._entity_description = description
+        self.entity_description = description # type: ignore
 
     @property
     def is_on(self) -> bool | None:
-        is_on = super().is_on
-        if is_on is not None and self._entity_description.device_online:
-            dpcode = self.entity_description.dpcode or self.entity_description.key
+        dpcode = self.entity_description.dpcode or self.entity_description.key
+        raw_value = self.device.status.get(dpcode)
+        if self.entity_description.is_on is not None and raw_value is not None:
+            is_on = self.entity_description.is_on(raw_value)
+        else:
+            is_on = super().is_on
+        if is_on is not None and self.entity_description.device_online:
+            
             self.device.online_states[dpcode] = is_on
             self.device_manager.update_device_online_status(self.device.id)
         return is_on
@@ -521,7 +561,7 @@ class XTBinarySensorEntity(XTEntity, TuyaBinarySensorEntity):
         description: XTBinarySensorEntityDescription,
         device: XTDevice,
         device_manager: MultiManager,
-        definition: TuyaBinarySensorDefinition,
+        definition: BinarySensorDefinition,
     ) -> XTBinarySensorEntity:
         if hasattr(description, "get_entity_instance") and callable(
             getattr(description, "get_entity_instance")

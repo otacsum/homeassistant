@@ -17,6 +17,9 @@ from tuya_sharing.user import (
 from .xt_tuya_sharing_manager import (
     XTSharingDeviceManager,
 )
+from .xt_tuya_sharing_mq_watchdog import (
+    XTSharingMQWatchdog,
+)
 from ...shared.interface.device_manager import (
     XTDeviceManagerInterface,
 )
@@ -67,7 +70,7 @@ from ...shared.threading import (
 from ....const import (
     DOMAIN,
     MESSAGE_SOURCE_TUYA_SHARING,
-    MESSAGE_SOURCE_TUYA_IOT,
+    MESSAGE_SOURCE_TUYA_IOT,  # noqa: F401
     TUYA_DISCOVERY_NEW,
     TUYA_DISCOVERY_NEW_ORIG,
     TUYA_HA_SIGNAL_UPDATE_ENTITY,
@@ -90,6 +93,7 @@ class XTTuyaSharingDeviceManagerInterface(XTDeviceManagerInterface):
         self.hass: HomeAssistant | None = None
         self.tuya_manager_decorator: list[XTDecorator] = []
         self.tuya_integration_decorator: list[XTDecorator] = []
+        self.mq_watchdog: XTSharingMQWatchdog | None = None
 
     def get_type_name(self) -> str:
         return MESSAGE_SOURCE_TUYA_SHARING
@@ -255,6 +259,7 @@ class XTTuyaSharingDeviceManagerInterface(XTDeviceManagerInterface):
         )
 
     def unload(self):
+        self._stop_mq_watchdog()
         for decorator in self.tuya_integration_decorator:
             decorator.unwrap()
         for decorator in self.tuya_manager_decorator:
@@ -265,10 +270,13 @@ class XTTuyaSharingDeviceManagerInterface(XTDeviceManagerInterface):
             or self.sharing_account.device_manager.terminal_id is None
         ):
             return None
-        if not self.multi_manager.get_account_by_name(MESSAGE_SOURCE_TUYA_IOT):
-            self.sharing_account.device_manager.user_repository.unload(
-                self.sharing_account.device_manager.terminal_id
-            )
+
+        #This logic has been removed because it could cause issues for no particular benefit...
+
+        # if not self.multi_manager.get_account_by_name(MESSAGE_SOURCE_TUYA_IOT):
+        #     self.sharing_account.device_manager.user_repository.unload(
+        #         self.sharing_account.device_manager.terminal_id
+        #     )
 
     def on_message(self, msg: dict):
         if self.sharing_account is None:
@@ -291,7 +299,7 @@ class XTTuyaSharingDeviceManagerInterface(XTDeviceManagerInterface):
                 device_id, stream_type
             )
 
-    def get_device_registry_identifiers(self) -> list:
+    def get_device_registry_identifiers(self) -> list[str]:
         if self.sharing_account is None:
             return []
         if self.sharing_account.device_manager.reuse_config:
@@ -305,7 +313,8 @@ class XTTuyaSharingDeviceManagerInterface(XTDeviceManagerInterface):
         return_list: list[str] = []
         if self.sharing_account is None:
             return None
-        if device.id in self.sharing_account.device_ids:
+        in_device_ids = device.id in self.sharing_account.device_ids
+        if in_device_ids:
             return_list.append(TUYA_HA_SIGNAL_UPDATE_ENTITY)
         if self.sharing_account.device_manager.reuse_config:
             self.sharing_account.device_manager.copy_statuses_to_tuya(device)
@@ -331,6 +340,7 @@ class XTTuyaSharingDeviceManagerInterface(XTDeviceManagerInterface):
         self.sharing_account.device_manager.add_device_by_id(device_id)
 
     def on_mqtt_stop(self):
+        self._stop_mq_watchdog()
         if (
             self.sharing_account is not None
             and self.sharing_account.device_manager.mq
@@ -355,6 +365,30 @@ class XTTuyaSharingDeviceManagerInterface(XTDeviceManagerInterface):
             self.multi_manager.multi_device_listener.trigger_device_discovery(
                 device, [TUYA_DISCOVERY_NEW_ORIG]
             )
+
+        self._start_mq_watchdog()
+
+    def _get_active_mq(self) -> Any:
+        if self.sharing_account is None:
+            return None
+        device_manager = self.sharing_account.device_manager
+        # In override mode the official Tuya manager owns the MQ client.
+        if other_manager := device_manager.get_overriden_device_manager():
+            return other_manager.mq
+        return device_manager.mq
+
+    def _start_mq_watchdog(self) -> None:
+        self._stop_mq_watchdog()
+        self.mq_watchdog = XTSharingMQWatchdog(
+            get_mq=self._get_active_mq,
+            restart_mq=self.refresh_mq,
+        )
+        self.mq_watchdog.start()
+
+    def _stop_mq_watchdog(self) -> None:
+        if self.mq_watchdog is not None:
+            self.mq_watchdog.stop()
+            self.mq_watchdog = None
 
     def get_platform_descriptors_to_merge(self, platform: Platform) -> Any:
         if self.sharing_account is None:

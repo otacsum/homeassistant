@@ -7,7 +7,8 @@
           "username": "[%key:common::config_flow::data::username%]",
           "password": "[%key:common::config_flow::data::password%]",
           "timeout": "[%key:common::config_flow::data::timeout%]",
-          "polling_time": "[%key:component::hubspace::step::step::init::polling_time%]"
+          "polling_time": "[%key:component::hubspace::step::step::init::polling_time%]",
+          "enable_conclave": "Enable Conclave push updates"
         }
       },
       "reauth_confirm": {
@@ -41,12 +42,62 @@
     "step": {
       "init": {
         "data": {
-          "polling_time": "[%key:component::hubspace::options::step::init::polling_time%]"
+          "polling_time": "[%key:component::hubspace::options::step::init::polling_time%]",
+          "timeout": "[%key:common::config_flow::data::timeout%]",
+          "enable_conclave": "Enable Conclave push updates"
         }
       }
     },
     "error": {
       "polling_too_short": "[%key:component::hubspace::options::error::polling_too_short%]"
+    }
+  },
+  "entity": {
+    "humidifier": {
+      "humidifier": {
+        "state_attributes": {
+          "mode": {
+            "state": {
+              "auto": "Auto",
+              "manual": "Manual",
+              "plant-care": "Plant Care",
+              "sleep": "Sleep",
+              "wellness": "Wellness"
+            }
+          }
+        }
+      }
+    },
+    "select": {
+      "dark_mode": {
+        "state": {
+          "off": "Off",
+          "on": "On"
+        }
+      },
+      "mist_level": {
+        "state": {
+          "level-1": "Low",
+          "level-2": "Medium",
+          "level-3": "High"
+        }
+      },
+      "plant_care_target": {
+        "state": {
+          "adaptables": "Adaptables (50%)",
+          "cacti-succulents": "Cacti & Succulents (35%)",
+          "sub-tropical": "Sub-Tropical (65%)",
+          "tropical": "Tropical (75%)"
+        }
+      },
+      "wellness_target": {
+        "state": {
+          "cold-flu": "Cold & Flu (50%)",
+          "congestion-cough": "Congestion & Cough (55%)",
+          "skin-hydration": "Skin Hydration (60%)",
+          "wellness-sleep": "Sleep (40%)"
+        }
+      }
     }
   },
   "services": {

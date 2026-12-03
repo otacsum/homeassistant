@@ -3,13 +3,13 @@
 from __future__ import annotations
 from typing import cast
 from tuya_device_handlers.definition.number import (
-    TuyaNumberDefinition,
+    NumberDefinition,
     get_default_definition,
 )
 from homeassistant.components.number import (
     NumberDeviceClass,
 )
-from homeassistant.const import EntityCategory, Platform
+from homeassistant.const import EntityCategory, Platform, UnitOfTime
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
@@ -54,7 +54,7 @@ class XTNumberEntityDescription(TuyaNumberEntityDescription):
         device: XTDevice,
         device_manager: MultiManager,
         description: XTNumberEntityDescription,
-        definition: TuyaNumberDefinition,
+        definition: NumberDefinition,
     ) -> XTNumberEntity:
         return XTNumberEntity(
             device=device,
@@ -379,6 +379,52 @@ NUMBERS: dict[str, tuple[XTNumberEntityDescription, ...]] = {
             translation_key="sm_sensitivity",
             entity_category=EntityCategory.CONFIG,
         ),
+        # ZG-205Z presence sensor specific DPs
+        XTNumberEntityDescription(
+            key=XTDPCode.SENSITIVITY_CZ,
+            translation_key="sensitivity_cz",
+            entity_category=EntityCategory.CONFIG,
+        ),
+        XTNumberEntityDescription(
+            key=XTDPCode.SENSITIVITY_WD,
+            translation_key="sensitivity_wd",
+            entity_category=EntityCategory.CONFIG,
+        ),
+        XTNumberEntityDescription(
+            key=XTDPCode.FALSE_ALARM,
+            translation_key="false_alarm",
+            entity_category=EntityCategory.CONFIG,
+        ),
+        XTNumberEntityDescription(
+            key=XTDPCode.STUDY_TIMER,
+            translation_key="study_timer",
+            device_class=NumberDeviceClass.DURATION,
+            entity_category=EntityCategory.CONFIG,
+        ),
+        XTNumberEntityDescription(
+            key=XTDPCode.WD_DETECTION,
+            translation_key="wd_detection",
+            device_class=NumberDeviceClass.DISTANCE,
+            entity_category=EntityCategory.CONFIG,
+        ),
+        XTNumberEntityDescription(
+            key=XTDPCode.MOV_MIN_DETECTION,
+            translation_key="mov_min_detection",
+            device_class=NumberDeviceClass.DISTANCE,
+            entity_category=EntityCategory.CONFIG,
+        ),
+        XTNumberEntityDescription(
+            key=XTDPCode.MICRO_MIN_DETECTION,
+            translation_key="micro_min_detection",
+            device_class=NumberDeviceClass.DISTANCE,
+            entity_category=EntityCategory.CONFIG,
+        ),
+        XTNumberEntityDescription(
+            key=XTDPCode.BRE_MIN_DETECTION,
+            translation_key="bre_min_detection",
+            device_class=NumberDeviceClass.DISTANCE,
+            entity_category=EntityCategory.CONFIG,
+        ),
     ),
     "jtmspro": (
         XTNumberEntityDescription(
@@ -500,6 +546,29 @@ NUMBERS: dict[str, tuple[XTNumberEntityDescription, ...]] = {
             translation_key="uv_start_time",
             entity_category=EntityCategory.CONFIG,
         ),
+        # Ti+ / DOEL ti+TpCTbt-01 specific DPs
+        XTNumberEntityDescription(
+            key=XTDPCode.CAPACITY_CALIBRATION,
+            translation_key="capacity_calibration",
+            entity_category=EntityCategory.CONFIG,
+        ),
+        XTNumberEntityDescription(
+            key=XTDPCode.DETECTION_SENSITIVITY,
+            translation_key="detection_sensitivity",
+            device_class=NumberDeviceClass.WEIGHT,
+            entity_category=EntityCategory.CONFIG,
+        ),
+        XTNumberEntityDescription(
+            key=XTDPCode.SAND_SURFACE_CALIBRATION,
+            translation_key="sand_surface_calibration",
+            entity_category=EntityCategory.CONFIG,
+        ),
+        XTNumberEntityDescription(
+            key=XTDPCode.TIME_CLEAR,
+            translation_key="time_clear",
+            device_class=NumberDeviceClass.DURATION,
+            entity_category=EntityCategory.CONFIG,
+        ),
     ),
     "mzj": (
         XTNumberEntityDescription(
@@ -556,7 +625,7 @@ NUMBERS: dict[str, tuple[XTNumberEntityDescription, ...]] = {
         ),
         *TIMER_SENSORS,
     ),
-    # QT-08W Solar Intelligent Water Valve
+    # Smart water valve
     "sfkzq": (
         XTNumberEntityDescription(
             key=XTDPCode.COUNTDOWN,
@@ -565,12 +634,24 @@ NUMBERS: dict[str, tuple[XTNumberEntityDescription, ...]] = {
             entity_category=EntityCategory.CONFIG,
         ),
         XTNumberEntityDescription(
+            key=XTDPCode.COUNTDOWN_1,
+            translation_key="watering_duration",
+            translation_placeholders={},
+            device_class=NumberDeviceClass.DURATION,
+            native_unit_of_measurement="min",
+        ),
+        XTNumberEntityDescription(
+            key=XTDPCode.WATER_VOLUME_SETTING,
+            translation_key="watering_volume",
+            device_class=NumberDeviceClass.WATER,
+        ),
+        XTNumberEntityDescription(
             key=XTDPCode.DELAY_TASK,
             translation_key="rain_snow_delay",
             device_class=NumberDeviceClass.DURATION,
             entity_category=EntityCategory.CONFIG,
             native_max_value=3,
-            native_unit_of_measurement="days",
+            native_unit_of_measurement=UnitOfTime.DAYS,
         ),
     ),
     "wk": (
@@ -769,7 +850,7 @@ async def async_setup_entry(
         async_add_entities(entities)
         if restrict_dpcode is None:
             hass_data.manager.add_post_setup_callback(
-                XTMultiManagerPostSetupCallbackPriority.PRIORITY_LAST,
+                XTMultiManagerPostSetupCallbackPriority.PRIORITY900,
                 async_add_generic_entities,
                 device_map,
             )
@@ -790,7 +871,7 @@ class XTNumberEntity(XTEntity, TuyaNumberEntity):
         device: XTDevice,
         device_manager: MultiManager,
         description: XTNumberEntityDescription,
-        definition: TuyaNumberDefinition,
+        definition: NumberDefinition,
     ) -> None:
         """Init XT number."""
         super(XTNumberEntity, self).__init__(
@@ -817,7 +898,7 @@ class XTNumberEntity(XTEntity, TuyaNumberEntity):
         device: XTDevice,
         device_manager: MultiManager,
         description: XTNumberEntityDescription,
-        definition: TuyaNumberDefinition,
+        definition: NumberDefinition,
     ) -> XTNumberEntity:
         if hasattr(description, "get_entity_instance") and callable(
             getattr(description, "get_entity_instance")

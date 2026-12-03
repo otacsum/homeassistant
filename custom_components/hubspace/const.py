@@ -28,13 +28,19 @@ CONF_DEBUG: Final = "debug"
 UPDATE_INTERVAL_OBSERVATION = timedelta(seconds=30)
 HUB_IDENTIFIER: Final[str] = "hubspace_debug"
 DEFAULT_TIMEOUT: Final[int] = 10000
-DEFAULT_POLLING_INTERVAL_SEC: Final[int] = 30
+DEFAULT_POLLING_INTERVAL_SEC: Final[int] = 900
 POLLING_TIME_STR: Final[str] = "polling_time"
+# Conclave push is on by default; users can disable it in options.
+DEFAULT_ENABLE_CONCLAVE: Final[bool] = True
+CONF_ENABLE_CONCLAVE: Final[str] = "enable_conclave"
 DEFAULT_CLIENT: Final[str] = "hubspace"
 CONF_CLIENT: Final[str] = "client"
 CONF_OTP: Final[str] = "otp_code"
+CONF_REFRESH_TOKEN: Final[str] = "refresh_token"
+# Config entry data key used before schema v6 (HA's CONF_TOKEN).
+LEGACY_CONF_TOKEN: Final[str] = "token"
 
-VERSION_MAJOR: Final[int] = 5
+VERSION_MAJOR: Final[int] = 6
 VERSION_MINOR: Final[int] = 0
 
 
@@ -42,7 +48,9 @@ PLATFORMS: Final[list[Platform]] = [
     Platform.BINARY_SENSOR,
     Platform.BUTTON,
     Platform.CLIMATE,
+    Platform.COVER,
     Platform.FAN,
+    Platform.HUMIDIFIER,
     Platform.LIGHT,
     Platform.LOCK,
     Platform.SENSOR,
@@ -83,6 +91,15 @@ DEVICE_CLASS_TO_ENTITY_MAP: Final[dict[str, str]] = {
     DEVICE_CLASS_WATER_TIMER: ENTITY_VALVE,
 }
 
+# Selects whose options have display labels in strings.json, keyed by
+# (functionClass, functionInstance)
+SELECT_TRANSLATION_KEYS: Final[dict[tuple[str, str | None], str]] = {
+    ("atomization-level", "humidifier"): "mist_level",
+    ("dark-mode", None): "dark_mode",
+    ("humidity", "plant-care-target"): "plant_care_target",
+    ("humidity", "wellness-target"): "wellness_target",
+}
+
 UNMAPPED_DEVICE_CLASSES: Final[list[str]] = [
     # Parent device for a fan / light combo
     "ceiling-fan",
@@ -111,6 +128,15 @@ SENSORS_GENERAL = {
         entity_category=EntityCategory.DIAGNOSTIC,
         native_unit_of_measurement=UnitOfPower.WATT,
         state_class=SensorStateClass.MEASUREMENT,
+    ),
+    # Smart Blinds Gateway
+    "wifi-steady-state": SensorEntityDescription(
+        key="wifi-steady-state",
+        entity_category=EntityCategory.DIAGNOSTIC,
+    ),
+    "wifi-setup-state": SensorEntityDescription(
+        key="wifi-setup-state",
+        entity_category=EntityCategory.DIAGNOSTIC,
     ),
     "wifi-rssi": SensorEntityDescription(
         key="wifi-rssi",
@@ -201,6 +227,50 @@ BINARY_SENSORS = {
     "error|indoor-coil-temperature-sensor-failed": BinarySensorEntityDescription(
         key="error|indoor-coil-temperature-sensor-failed",
         name="Water Tray Full",
+        entity_category=EntityCategory.DIAGNOSTIC,
+    ),
+    # dehumidifier
+    "error|check-filter": BinarySensorEntityDescription(
+        key="error|check-filter",
+        name="Check Filter",
+        device_class=BinarySensorDeviceClass.PROBLEM,
+        entity_category=EntityCategory.DIAGNOSTIC,
+    ),
+    "error|eeprom": BinarySensorEntityDescription(
+        key="error|eeprom",
+        name="EEPROM Error",
+        device_class=BinarySensorDeviceClass.PROBLEM,
+        entity_category=EntityCategory.DIAGNOSTIC,
+    ),
+    "error|evaporator-temperature-sensor-failed": BinarySensorEntityDescription(
+        key="error|evaporator-temperature-sensor-failed",
+        name="Evaporator Temperature Sensor Failed",
+        device_class=BinarySensorDeviceClass.PROBLEM,
+        entity_category=EntityCategory.DIAGNOSTIC,
+    ),
+    # humidifier
+    "error|low-water-alert": BinarySensorEntityDescription(
+        key="error|low-water-alert",
+        name="Low Water",
+        device_class=BinarySensorDeviceClass.PROBLEM,
+        entity_category=EntityCategory.DIAGNOSTIC,
+    ),
+    "error|water-tank-lifted": BinarySensorEntityDescription(
+        key="error|water-tank-lifted",
+        name="Water Tank Lifted",
+        device_class=BinarySensorDeviceClass.PROBLEM,
+        entity_category=EntityCategory.DIAGNOSTIC,
+    ),
+    "error|humidifier-filter-replacement-needed": BinarySensorEntityDescription(
+        key="error|humidifier-filter-replacement-needed",
+        name="Filter Replacement Needed",
+        device_class=BinarySensorDeviceClass.PROBLEM,
+        entity_category=EntityCategory.DIAGNOSTIC,
+    ),
+    "error|tank-cleaning-needed": BinarySensorEntityDescription(
+        key="error|tank-cleaning-needed",
+        name="Tank Cleaning Needed",
+        device_class=BinarySensorDeviceClass.PROBLEM,
         entity_category=EntityCategory.DIAGNOSTIC,
     ),
     # Security System

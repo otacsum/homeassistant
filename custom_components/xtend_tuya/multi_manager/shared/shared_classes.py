@@ -50,7 +50,12 @@ class DeviceWatcher:
             # "eb7390e135cc5cd63213qg": XTDeviceWatcherCategory.MQTT,
             # "vdevo172985271302839": XTDeviceWatcherCategory.PLATFORM_EVENT | XTDeviceWatcherCategory.VIRTUAL_STATE,
             # "bf022344b6e0cfd5dafh8e": XTDeviceWatcherCategory.MQTT,
-            # XTDeviceWatcherSpecialDevice.NOT_LINKED_TO_A_DEVICE: XTDeviceWatcherCategory.MQTT,
+            XTDeviceWatcherSpecialDevice.NOT_LINKED_TO_A_DEVICE: XTDeviceWatcherCategory.XT_PERFORMANCE,
+            # "vdevo172985271302839": XTDeviceWatcherCategory.PLATFORM_LOCK,
+            # "ebf857472d1a0bd943jqag": XTDeviceWatcherCategory.MQTT | XTDeviceWatcherCategory.IOT_API | XTDeviceWatcherCategory.SHARING_API | XTDeviceWatcherCategory.STATUS_CHANGES
+            # "bf970988b7a2d61f1fvhts": XTDeviceWatcherCategory.PLATFORM_LOCK | XTDeviceWatcherCategory.MQTT | XTDeviceWatcherCategory.IOT_API | XTDeviceWatcherCategory.SHARING_API | XTDeviceWatcherCategory.STATUS_CHANGES,
+            # "bf37b3189473fa91029zbc": XTDeviceWatcherCategory.PLATFORM_LOCK | XTDeviceWatcherCategory.MQTT | XTDeviceWatcherCategory.IOT_API | XTDeviceWatcherCategory.SHARING_API | XTDeviceWatcherCategory.STATUS_CHANGES,
+            # "bfb3bfdad8686c72dcx8h0": XTDeviceWatcherCategory.PLATFORM_LOCK | XTDeviceWatcherCategory.MQTT | XTDeviceWatcherCategory.IOT_API | XTDeviceWatcherCategory.SHARING_API | XTDeviceWatcherCategory.STATUS_CHANGES,
         }
         self.multi_manager = multi_manager
 
@@ -87,7 +92,11 @@ class DeviceWatcher:
         device: XTDevice | None = None,
         print_stack: bool = False,
         category_parameter: str | None = None,
+        method: str = "debug"
     ):
+        method_call = getattr(LOGGER, method, None)
+        if method_call is None or callable(method_call) is False:
+            method_call = LOGGER.warning
         if self.is_watched(
             dev_id,
             XTDeviceWatcherCategory.get_unique_flags(category),
@@ -95,17 +104,17 @@ class DeviceWatcher:
         ):
             if dev_id in self.multi_manager.device_map:
                 managed_device = self.multi_manager.device_map[dev_id]
-                LOGGER.warning(
+                method_call(
                     f"DeviceWatcher for {managed_device.name} ({dev_id}): {message}",
                     stack_info=print_stack,
                 )
             elif device:
-                LOGGER.warning(
+                method_call(
                     f"DeviceWatcher for {device.name} ({dev_id}): {message}",
                     stack_info=print_stack,
                 )
             else:
-                LOGGER.warning(f"{message}", stack_info=print_stack)
+                method_call(f"{message}", stack_info=print_stack)
 
 
 class HomeAssistantXTData(NamedTuple):
@@ -250,7 +259,7 @@ class XTDevice(TuyaDevice):
     class XTDevicePreference(StrEnum):
         IS_A_COVER_DEVICE = "IS_A_COVER_DEVICE"
         CLIMATE_DEVICE_ENTITY = "CLIMATE_DEVICE_ENTITY"
-        COVER_DEVICE_ENTITY = "COVER_DEVICE_ENTITY"
+        COVER_DEVICE_ENTITIES = "COVER_DEVICE_ENTITIES"
         LOCK_DEVICE_ENTITY = "LOCK_DEVICE_ENTITY"
         LOCK_MANUAL_UNLOCK_COMMAND = "LOCK_MANUAL_UNLOCK_COMMAND"
         LOCK_GET_SUPPORTED_UNLOCK_TYPES = "LOCK_GET_SUPPORTED_UNLOCK_TYPES"
@@ -337,6 +346,24 @@ class XTDevice(TuyaDevice):
 
     def set_device_map(self, device_map: XTDeviceMap):
         self.device_map = device_map
+
+    def __deepcopy__(self, memo: dict[int, Any]) -> XTDevice:
+        # A device references its whole XTDeviceMap, and original_device links
+        # it to another live device. A naive deepcopy follows both and copies
+        # the entire device inventory for every single device copy — on a real
+        # account this turned each merge_devices() backup into a copy of all
+        # devices and pegged the event loop for minutes during setup.
+        # A copy is a data snapshot: drop the live links instead of copying
+        # the world behind them.
+        cls = self.__class__
+        new = cls.__new__(cls)
+        memo[id(self)] = new
+        for key, value in self.__dict__.items():
+            if key in ("device_map", "original_device"):
+                object.__setattr__(new, key, None)
+            else:
+                object.__setattr__(new, key, copy.deepcopy(value, memo))
+        return new
 
     def __setattr__(self, attr, value):
         super().__setattr__(attr, value)

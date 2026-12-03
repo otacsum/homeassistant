@@ -1,10 +1,10 @@
 """Support for Tuya select."""
 
 from __future__ import annotations
-from typing import cast
+from typing import cast, Self
 from dataclasses import dataclass
 from tuya_device_handlers.definition.select import (
-    TuyaSelectDefinition,
+    SelectDefinition,
     get_default_definition,
 )
 from homeassistant.const import EntityCategory, Platform
@@ -24,6 +24,7 @@ from .const import (
     TUYA_DISCOVERY_NEW,
     XTDPCode,
     XTMultiManagerPostSetupCallbackPriority,
+    LOGGER,  # noqa: F401
 )
 from .entity import (
     XTEntity,
@@ -32,7 +33,91 @@ from .entity import (
 from .ha_tuya_integration.tuya_integration_imports import (
     TuyaSelectEntity,
     TuyaSelectEntityDescription,
+    TuyaCustomerDevice,
+    TuyaDPCodeTypeInformationWrapper,
+    TuyaEnumTypeInformation,
 )
+
+class XTEnumWithFixedValuesTypeInformation(TuyaEnumTypeInformation):
+
+    @classmethod
+    def _from_json(
+        cls,
+        dpcode: str,
+        type_data: str,
+        *,
+        report_type: str | None,
+    ) -> Self | None:
+        """Load JSON string and return an EnumTypeInformation object."""
+        return cls(
+            dpcode=dpcode,
+            type_data=type_data,
+            report_type=report_type,
+            range=[],
+        )
+
+    @classmethod
+    def find_dpcode(
+        cls,
+        device: TuyaCustomerDevice,
+        dpcodes: str | tuple[str, ...] | None,
+        *,
+        prefer_function: bool = False,
+    ) -> Self | None:
+        """Find type information for a matching DP code."""
+        if dpcodes is None:
+            return None
+
+        if not isinstance(dpcodes, tuple):
+            dpcodes = (dpcodes,)
+
+        lookup_tuple = (
+            (device.function, device.status_range)
+            if prefer_function
+            else (device.status_range, device.function)
+        )
+
+        for dpcode in dpcodes:
+            report_type = (
+                status_range.report_type
+                if (status_range := device.status_range.get(dpcode))
+                else None
+            )
+            type_cls = cls
+            for device_specs in lookup_tuple:
+                if dpcode in device_specs:
+                    if type_information := type_cls._from_json(  # noqa: SLF001
+                            dpcode=dpcode,
+                            type_data="{}",
+                            report_type=report_type,
+                        ):
+                        return type_information
+        return None
+
+class XTDPCodeEnumWrapperWithFixedOptions[T = str](TuyaDPCodeTypeInformationWrapper[XTEnumWithFixedValuesTypeInformation, T, T]):
+    _DPTYPE = XTEnumWithFixedValuesTypeInformation
+    options: list[str]
+    
+    def __init__(
+        self, dpcode: str, type_information: XTEnumWithFixedValuesTypeInformation
+    ) -> None:
+        """Init DPCodeEnumWrapper."""
+        super().__init__(dpcode, type_information)
+
+    def set_fixed_options(self, options: list[str]):
+        self.options = options
+        self.type_information.range = options
+
+def xt_get_default_definition(
+    device: TuyaCustomerDevice,
+    description: TuyaSelectEntityDescription,
+) -> SelectDefinition | None:
+    definition = get_default_definition(device=device, dpcode=description.key)
+    if definition is None and description.options is not None:
+        if wrapper := XTDPCodeEnumWrapperWithFixedOptions.find_dpcode(device=device, dpcodes=description.key, prefer_function=True):
+            wrapper.set_fixed_options(description.options)
+            return SelectDefinition(select_wrapper=wrapper)
+    return definition
 
 
 @dataclass(frozen=True)
@@ -52,7 +137,7 @@ class XTSelectEntityDescription(TuyaSelectEntityDescription):
         device: XTDevice,
         device_manager: MultiManager,
         description: XTSelectEntityDescription,
-        definition: TuyaSelectDefinition,
+        definition: SelectDefinition,
     ) -> XTSelectEntity:
         return XTSelectEntity(
             device=device,
@@ -79,8 +164,7 @@ TEMPERATURE_SELECTS: tuple[XTSelectEntityDescription, ...] = (
 # default instructions set of each category end up being a select.
 # https://developer.tuya.com/en/docs/iot/standarddescription?id=K9i5ql6waswzq
 SELECTS: dict[str, tuple[XTSelectEntityDescription, ...]] = {
-    CROSS_CATEGORY_DEVICE_DESCRIPTOR: (
-    ),
+    CROSS_CATEGORY_DEVICE_DESCRIPTOR: (),
     "cz": (
         XTSelectEntityDescription(
             key=XTDPCode.SOLAR_EN_TOTAL,
@@ -204,18 +288,14 @@ SELECTS: dict[str, tuple[XTSelectEntityDescription, ...]] = {
             entity_category=EntityCategory.CONFIG,
         ),
         XTSelectEntityDescription(
-            key=XTDPCode.CLEAN,
-            translation_key="cat_litter_box_clean",
-            entity_category=EntityCategory.CONFIG,
-        ),
-        XTSelectEntityDescription(
-            key=XTDPCode.EMPTY,
-            translation_key="cat_litter_box_empty",
-            entity_category=EntityCategory.CONFIG,
-        ),
-        XTSelectEntityDescription(
             key=XTDPCode.WORK_MODE,
             translation_key="cat_litter_box_work_mode",
+            entity_category=EntityCategory.CONFIG,
+        ),
+        # Ti+ / DOEL ti+TpCTbt-01: weight unit selector
+        XTSelectEntityDescription(
+            key=XTDPCode.UNIT_SWITCH,
+            translation_key="unit_switch",
             entity_category=EntityCategory.CONFIG,
         ),
     ),
@@ -232,7 +312,7 @@ SELECTS: dict[str, tuple[XTSelectEntityDescription, ...]] = {
             entity_category=EntityCategory.CONFIG,
         ),
     ),
-    # QT-08W Solar Intelligent Water Valve
+    # Smart water valve
     "sfkzq": (
         XTSelectEntityDescription(
             key=XTDPCode.WORK_STATE,
@@ -312,7 +392,7 @@ async def async_setup_entry(
                         entity_registry_enabled_default=False,
                         entity_registry_visible_default=False,
                     )
-                    if definition := get_default_definition(device, description.key):
+                    if definition := xt_get_default_definition(device, description):
                         entities.append(
                             XTSelectEntity.get_entity_instance(
                                 description=description,
@@ -364,7 +444,9 @@ async def async_setup_entry(
                                 externally_managed_dpcodes,
                             )
                             and (
-                                definition := get_default_definition(device, description.key)
+                                definition := xt_get_default_definition(
+                                    device, description
+                                )
                             )
                         )
                     )
@@ -385,8 +467,8 @@ async def async_setup_entry(
                                 externally_managed_dpcodes,
                             )
                             and (
-                                definition := get_default_definition(
-                                    device, description.key
+                                definition := xt_get_default_definition(
+                                    device, description
                                 )
                             )
                         )
@@ -395,7 +477,7 @@ async def async_setup_entry(
         async_add_entities(entities)
         if restrict_dpcode is None:
             hass_data.manager.add_post_setup_callback(
-                XTMultiManagerPostSetupCallbackPriority.PRIORITY_LAST,
+                XTMultiManagerPostSetupCallbackPriority.PRIORITY900,
                 async_add_generic_entities,
                 device_map,
             )
@@ -416,7 +498,7 @@ class XTSelectEntity(XTEntity, TuyaSelectEntity):
         device: XTDevice,
         device_manager: MultiManager,
         description: XTSelectEntityDescription,
-        definition: TuyaSelectDefinition,
+        definition: SelectDefinition,
     ) -> None:
         """Init XT select."""
         super(XTSelectEntity, self).__init__(
@@ -446,7 +528,7 @@ class XTSelectEntity(XTEntity, TuyaSelectEntity):
         description: XTSelectEntityDescription,
         device: XTDevice,
         device_manager: MultiManager,
-        definition: TuyaSelectDefinition,
+        definition: SelectDefinition,
     ) -> XTSelectEntity:
         if hasattr(description, "get_entity_instance") and callable(
             getattr(description, "get_entity_instance")

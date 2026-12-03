@@ -77,18 +77,26 @@ class ConfigEntryRuntimeData(NamedTuple):
 def get_config_entry_runtime_data(
     hass: HomeAssistant, entry: tuya_coordinator.TuyaConfigEntry | shared.XTConfigEntry, domain: str
 ) -> ConfigEntryRuntimeData | None:
-    if not entry:
+    if not entry or getattr(entry, "runtime_data", None) is None:
         return None
     runtime_data = entry.runtime_data
-    device_manager = runtime_data.manager
-    if device_manager is not None:
-        return ConfigEntryRuntimeData(
-            device_manager=device_manager, # type: ignore
-            generic_runtime_data=runtime_data,
-            device_listener=runtime_data, # type: ignore
-        )
-    else:
+    # Resolve the manager defensively. A config entry caught mid-setup can
+    # expose a partially initialised runtime_data, and raising AttributeError
+    # from here takes down whatever asked. Both shapes are accepted: the
+    # official Tuya entry stores a bare DeviceListener carrying `manager`,
+    # while xtend_tuya's own entries store `manager` on their runtime data.
+    device_manager = None
+    if hasattr(runtime_data, "device_manager"):
+        device_manager = runtime_data.device_manager # type: ignore
+    if hasattr(runtime_data, "manager"):
+        device_manager = runtime_data.manager
+    if device_manager is None:
         return None
+    return ConfigEntryRuntimeData(
+        device_manager=device_manager, # type: ignore
+        generic_runtime_data=runtime_data,
+        device_listener=runtime_data, # type: ignore
+    )
 
 
 def get_domain_config_entries(hass: HomeAssistant, domain: str) -> list[ConfigEntry]:
@@ -267,7 +275,7 @@ def delete_all_device_entities(
     entity_registry = er.async_get(hass)
     hass_devices: list[DeviceEntry] = []
     for device_id in device_ids:
-        if hass_device := device_registry.async_get_device(
+        for hass_device in device_registry.async_get_devices(
             identifiers={(DOMAIN, device_id), (DOMAIN_ORIG, device_id)}
         ):
             hass_devices.append(hass_device)
@@ -284,6 +292,10 @@ def delete_all_device_entities(
 
 # Decodes a b64-encoded timestamp
 def b64todatetime(value):
+    # Devices report an empty string when no time is set (e.g. no watering cycle)
+    if not value:
+        return None
+    
     try:
         decoded_value = b64decode(value)
         if len(decoded_value) < 6:

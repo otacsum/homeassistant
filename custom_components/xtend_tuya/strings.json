@@ -157,7 +157,8 @@
                 "description": "Set the properties of the device",
                 "data": {
                     "temporary_unlock_time": "Seconds the lock stays opened",
-                    "lock_unlock_mecanism": "Force unlock mecanism"
+                    "lock_unlock_mecanism": "Force unlock mecanism",
+                    "lock_status_dpcode": "DPCode that represents the lock open/closed status"
                 }
             }
         },
@@ -287,6 +288,112 @@
         "reload": {
             "name": "[%key:common::action::reload%]",
             "description": "Reloads the automation configuration."
+        },
+        "fdm5kw_set_timer": {
+            "name": "Set fdm5kw irrigation timer",
+            "description": "Write a scheduled irrigation timer into one slot of a QT-08W valve.",
+            "fields": {
+                "device_id": {
+                    "name": "Device ID",
+                    "description": "Tuya device ID of the valve."
+                },
+                "slot": {
+                    "name": "Slot",
+                    "description": "Timer slot index to write (0-based)."
+                },
+                "hour": {
+                    "name": "Hour",
+                    "description": "Start hour, 0-23, in the Home Assistant time zone."
+                },
+                "minute": {
+                    "name": "Minute",
+                    "description": "Start minute, 0-59."
+                },
+                "mode": {
+                    "name": "Mode",
+                    "description": "Stop condition: 'duration' for seconds, or 'volume' for liters."
+                },
+                "value": {
+                    "name": "Value",
+                    "description": "Duration in seconds, or volume in liters, depending on mode."
+                },
+                "days": {
+                    "name": "Days",
+                    "description": "Weekdays the timer repeats on, e.g. [Mon, Wed, Fri]. Omit for a daily timer."
+                },
+                "enabled": {
+                    "name": "Enabled",
+                    "description": "Whether the timer is active. Defaults to true."
+                }
+            }
+        },
+        "fdm5kw_delete_timer": {
+            "name": "Delete fdm5kw irrigation timer",
+            "description": "Remove a scheduled irrigation timer from a QT-08W valve.",
+            "fields": {
+                "device_id": {
+                    "name": "Device ID",
+                    "description": "Tuya device ID of the valve."
+                },
+                "slot": {
+                    "name": "Slot",
+                    "description": "Timer slot index to clear (0-based)."
+                },
+                "hour": {
+                    "name": "Hour",
+                    "description": "Optional start hour, used to confirm the slot matches before deleting."
+                },
+                "minute": {
+                    "name": "Minute",
+                    "description": "Optional start minute, used to confirm the slot matches before deleting."
+                },
+                "days": {
+                    "name": "Days",
+                    "description": "Optional weekday list, used to confirm the slot matches before deleting."
+                }
+            }
+        },
+        "fdm5kw_start_watering": {
+            "name": "Start fdm5kw watering",
+            "description": "Open a QT-08W valve for a single run, stopping after a duration or a volume.",
+            "fields": {
+                "device_id": {
+                    "name": "Device ID",
+                    "description": "Tuya device ID of the valve."
+                },
+                "mode": {
+                    "name": "Mode",
+                    "description": "Stop condition: 'duration' for seconds, or 'volume' for liters."
+                },
+                "value": {
+                    "name": "Value",
+                    "description": "Duration in seconds, or volume in liters, depending on mode."
+                }
+            }
+        },
+        "fdm5kw_stop_watering": {
+            "name": "Stop fdm5kw watering",
+            "description": "Close a QT-08W valve and end the current run.",
+            "fields": {
+                "device_id": {
+                    "name": "Device ID",
+                    "description": "Tuya device ID of the valve."
+                }
+            }
+        },
+        "fdm5kw_clear_quota_lockout": {
+            "name": "Clear fdm5kw cloud-timer quota lockout",
+            "description": "Reset the circuit breaker that suppresses Tuya cloud-timer writes after a 60001001 'controllable device pool quota insufficient' error. Call this after upgrading the IoT Core plan or removing devices so the next timer change retries the cloud write. Writes that go straight to the device were never affected by the lockout."
+        },
+        "fdm5kw_resync_timers": {
+            "name": "Resync fdm5kw timers from cloud",
+            "description": "Reconcile the Home Assistant timer registry for one valve against the Tuya cloud and drop slots the cloud no longer knows about. Disabled leftovers are dropped without a device write; an enabled orphan slot, which would otherwise water unattended, is cleared with a device write that costs one controllable-device unit. Returns the reconcile counts.",
+            "fields": {
+                "device_id": {
+                    "name": "Device ID",
+                    "description": "Tuya device ID of the valve."
+                }
+            }
         }
     },
     "entity": {
@@ -313,22 +420,22 @@
                 "name": "Error"
             },
             "error_flow_meter": {
-                "name": "Error: Flow meter"
+                "name": "Flow meter error"
             },
             "error_other": {
-                "name": "Error: Other"
+                "name": "Other error"
             },
             "error_sensor_offline": {
-                "name": "Error: Sensor offline"
+                "name": "Sensor offline"
             },
             "error_sensor_low_battery": {
-                "name": "Error: Sensor low battery"
+                "name": "Sensor low battery"
             },
             "error_valve_low_battery": {
-                "name": "Error: Valve low battery"
+                "name": "Valve low battery"
             },
             "error_water_shortage": {
-                "name": "Error: Water shortage"
+                "name": "Water shortage"
             },
             "litter_occupied": {
                 "name": "Litter box occupied"
@@ -353,6 +460,12 @@
             },
             "trash_status": {
                 "name": "Garbage is full"
+            },
+            "in_clean": {
+                "name": "Auto-clean completed"
+            },
+            "dp_time_clear_flag": {
+                "name": "Scheduled clean triggered"
             },
             "wakeup": {
                 "name": "Woken up"
@@ -404,6 +517,9 @@
             },
             "wet": {
                 "name": "Wet"
+            },
+            "rain_snow": {
+                "name": "Rain/snow"
             }
         },
         "button": {
@@ -412,6 +528,9 @@
             },
             "clear_energy": {
                 "name": "Clear energy"
+            },
+            "deep_clean": {
+                "name": "Deep clean"
             },
             "empty_litter": {
                 "name": "Empty litter box"
@@ -427,6 +546,9 @@
             },
             "manual_clean": {
                 "name": "Manual clean"
+            },
+            "one_click_cleanup": {
+                "name": "One-click cleanup"
             },
             "manual_lock": {
                 "name": "Manual lock"
@@ -463,6 +585,9 @@
             },
             "snooze": {
                 "name": "Snooze"
+            },
+            "watering_volume_reset": {
+                "name": "Watering volume reset"
             }
         },
         "climate": {
@@ -500,6 +625,9 @@
             },
             "blind": {
                 "name": "Blind"
+            },
+            "window_opener": {
+                "name": "Window opener"
             },
             "curtain": {
                 "name": "Curtain"
@@ -546,6 +674,12 @@
                     }
                 }
             },
+            "lock_record": {
+                "name": "Lock record"
+            },
+            "lockout_alarm": {
+                "name": "Lockout alarm"
+            },
             "numbered_button": {
                 "name": "Button {button_number}",
                 "state_attributes": {
@@ -557,6 +691,9 @@
                         }
                     }
                 }
+            },
+            "open_inside": {
+                "name": "Opened from inside"
             },
             "unlock_user": {
                 "name": "Unlock user ({user_type})"
@@ -621,6 +758,9 @@
             "bright_value": {
                 "name": "Brightness"
             },
+            "capacity_calibration": {
+                "name": "Capacity calibration"
+            },
             "charge_cur_set": {
                 "name": "Charging current"
             },
@@ -665,6 +805,9 @@
             },
             "detection_distance_min": {
                 "name": "Min detection distance"
+            },
+            "detection_sensitivity": {
+                "name": "Detection sensitivity"
             },
             "hold_sensitivity": {
                 "name": "Hold sensitivity"
@@ -792,6 +935,33 @@
             "sm_sensitivity": {
                 "name": "Micro-motion detection sensitivity"
             },
+            "sensitivity_cz": {
+                "name": "Sensitivity CZ"
+            },
+            "sensitivity_wd": {
+                "name": "Sensitivity WD"
+            },
+            "false_alarm": {
+                "name": "False alarm threshold"
+            },
+            "study_timer": {
+                "name": "Study timer"
+            },
+            "wd_detection": {
+                "name": "WD detection distance"
+            },
+            "mov_min_detection": {
+                "name": "Min movement detection distance"
+            },
+            "micro_min_detection": {
+                "name": "Min micro-motion detection distance (ZG-205Z)"
+            },
+            "bre_min_detection": {
+                "name": "Min breathing detection distance"
+            },
+            "sand_surface_calibration": {
+                "name": "Sand surface calibration"
+            },
             "standby_bright": {
                 "name": "Standby brightness"
             },
@@ -809,6 +979,9 @@
             },
             "tempsc": {
                 "name": "Temperature correction"
+            },
+            "time_clear": {
+                "name": "Scheduled clean time"
             },
             "timer_on": {
                 "name": "Delayed power on"
@@ -965,6 +1138,15 @@
             },
             "water_level": {
                 "name": "Water level"
+            },
+            "qt_ev_charge_current": {
+                "name": "Charging current"
+            },
+            "qt_ev_max_current": {
+                "name": "Maximum current"
+            },
+            "watering_volume": {
+                "name": "Watering volume"
             }
         },
         "remote": {
@@ -1587,6 +1769,7 @@
                     "auto": "Automatic",
                     "door_open": "Door open",
                     "door_operate": "Door operate",
+                    "ticket_flow": "Ticket flow",
                     "dpcode_command": "DPcode command"
                 }
             }
@@ -1746,6 +1929,9 @@
             "ch9_temperature": {
                 "name": "Channel 9 Temperature"
             },
+            "bag_change_counting": {
+                "name": "Bag change count"
+            },
             "capacity_calibration": {
                 "name": "Capacity calibration"
             },
@@ -1884,6 +2070,9 @@
             "excretion_times_day": {
                 "name": "Number of excretion"
             },
+            "fault": {
+                "name": "Fault"
+            },
             "flow_velocity": {
                 "name": "Flow speed"
             },
@@ -1998,6 +2187,9 @@
             "monitoring": {
                 "name": "Monitoring"
             },
+            "mov_status": {
+                "name": "Movement status"
+            },
             "ms_category_alarm_lock": {
                 "name": "Keypad alarm",
                 "state": {
@@ -2100,6 +2292,9 @@
             },
             "pir_radar": {
                 "name": "PIR Radar"
+            },
+            "ponud": {
+                "name": "Cat weight (lb)"
             },
             "power_a": {
                 "name": "Power A"
@@ -2298,6 +2493,13 @@
             "unit": {
                 "name": "Unit"
             },
+            "unit_switch": {
+                "name": "Weight unit",
+                "state": {
+                    "kg": "Kilograms",
+                    "lb": "Pounds"
+                }
+            },
             "unlock_card": {
                 "name": "Card unlock user"
             },
@@ -2443,6 +2645,12 @@
             },
             "depth": {
                 "name": "Depth"
+            },
+            "detection_near": {
+                "name": "Detection near"
+            },
+            "distance": {
+                "name": "Target distance"
             },
             "duster_cloth_life": {
                 "name": "Duster cloth lifetime"
@@ -2717,8 +2925,147 @@
                     "auto": "Automatic",
                     "door_open": "Door open",
                     "door_operate": "Door operate",
+                    "ticket_flow": "Ticket flow",
                     "dpcode_command": "DPcode command"
                 }
+            },
+            "qt_ev_work_state": {
+                "name": "Charging status",
+                "state": {
+                    "offline": "Offline",
+                    "not_connected": "No vehicle connected",
+                    "connected": "Vehicle connected",
+                    "charge_complete": "Charging complete",
+                    "waiting_scheduled": "Waiting (scheduled)",
+                    "waiting_delayed": "Waiting (delayed start)",
+                    "paused": "Paused",
+                    "charging": "Charging",
+                    "overcurrent": "Overcurrent protection",
+                    "overvoltage": "Overvoltage protection",
+                    "undervoltage": "Undervoltage protection",
+                    "overtemperature": "Overtemperature protection",
+                    "selftest_failed": "Self-test failed",
+                    "residual_current": "Residual current protection",
+                    "relay_welded": "Relay welded",
+                    "residual_current_selftest_failed": "Residual current self-test failed",
+                    "cp_error": "CP error",
+                    "other_error": "Other error",
+                    "diode_failure": "Diode failure",
+                    "earth_fault": "Earth fault"
+                }
+            },
+            "qt_ev_work_st_debug": {
+                "name": "Internal state",
+                "state": {
+                    "sleep": "Sleep",
+                    "idle": "Idle",
+                    "idleins": "Idle (plugged in)",
+                    "working": "Working",
+                    "wait": "Waiting",
+                    "errorpause": "Error pause",
+                    "pause": "Paused",
+                    "stop": "Stopped",
+                    "empty": "Empty"
+                }
+            },
+            "qt_ev_l1_voltage": {
+                "name": "Voltage L1"
+            },
+            "qt_ev_l1_current": {
+                "name": "Current L1"
+            },
+            "qt_ev_l1_power": {
+                "name": "Power L1"
+            },
+            "qt_ev_l2_voltage": {
+                "name": "Voltage L2"
+            },
+            "qt_ev_l2_current": {
+                "name": "Current L2"
+            },
+            "qt_ev_l2_power": {
+                "name": "Power L2"
+            },
+            "qt_ev_l3_voltage": {
+                "name": "Voltage L3"
+            },
+            "qt_ev_l3_current": {
+                "name": "Current L3"
+            },
+            "qt_ev_l3_power": {
+                "name": "Power L3"
+            },
+            "qt_ev_power": {
+                "name": "Charging power"
+            },
+            "qt_ev_temperature": {
+                "name": "Charger temperature"
+            },
+            "qt_ev_session_duration": {
+                "name": "Session duration"
+            },
+            "qt_ev_session_energy": {
+                "name": "Session energy"
+            },
+            "qt_ev_total_energy": {
+                "name": "Total energy"
+            },
+            "qt_ev_firmware": {
+                "name": "Firmware"
+            },
+            "qt_ev_rcd_type": {
+                "name": "Residual current device"
+            },
+            "qt_ev_cp_voltage": {
+                "name": "CP voltage"
+            },
+            "qt_ev_last_session_start": {
+                "name": "Last session start"
+            },
+            "qt_ev_last_session_duration": {
+                "name": "Last session duration"
+            },
+            "qt_ev_last_session_energy": {
+                "name": "Last session energy"
+            },
+            "qt_ev_last_alarm": {
+                "name": "Last alarm",
+                "state": {
+                    "offline": "Offline",
+                    "not_connected": "No vehicle connected",
+                    "connected": "Vehicle connected",
+                    "charge_complete": "Charging complete",
+                    "waiting_scheduled": "Waiting (scheduled)",
+                    "waiting_delayed": "Waiting (delayed start)",
+                    "paused": "Paused",
+                    "charging": "Charging",
+                    "overcurrent": "Overcurrent protection",
+                    "overvoltage": "Overvoltage protection",
+                    "undervoltage": "Undervoltage protection",
+                    "overtemperature": "Overtemperature protection",
+                    "selftest_failed": "Self-test failed",
+                    "residual_current": "Residual current protection",
+                    "relay_welded": "Relay welded",
+                    "residual_current_selftest_failed": "Residual current self-test failed",
+                    "cp_error": "CP error",
+                    "other_error": "Other error",
+                    "diode_failure": "Diode failure",
+                    "earth_fault": "Earth fault"
+                }
+            },
+            "qt_ev_last_alarm_time": {
+                "name": "Last alarm time"
+            },
+            "qt_ev_charge_mode": {
+                "name": "Charge mode",
+                "state": {
+                    "immediate": "Immediate",
+                    "delayed": "Delayed start",
+                    "scheduled": "Scheduled"
+                }
+            },
+            "watering_volume_total": {
+                "name": "Total watering volume"
             }
         },
         "switch": {
@@ -2779,11 +3126,17 @@
             "deodorization": {
                 "name": "Deodorization"
             },
+            "developer_mode": {
+                "name": "Developer mode"
+            },
             "empty": {
                 "name": "Empty"
             },
             "factory_reset": {
                 "name": "Factory reset"
+            },
+            "false_breath": {
+                "name": "False breath filter"
             },
             "id_verification_set": {
                 "name": "Set ID verification"
@@ -3064,6 +3417,9 @@
             "sleep": {
                 "name": "Sleep"
             },
+            "sleep_new": {
+                "name": "Sleep mode"
+            },
             "sleep_aid": {
                 "name": "Sleep aid"
             },
@@ -3114,6 +3470,12 @@
             },
             "wide_dynamic_range": {
                 "name": "Wide dynamic range"
+            },
+            "qt_ev_charging": {
+                "name": "Charging"
+            },
+            "rain_snow_sensing": {
+                "name": "Rain/snow sensing"
             }
         },
         "time": {
@@ -3201,6 +3563,10 @@
         "tuya_iot_sensor_energy_stat_not_subscribed": {
             "title": "Tuya OpenAPI account badly configured (Energy stat)",
             "description": "The integration \"{name}\" (`{config_entry_id}`) Does not have a Tuya OpenAPI account that is subscribed to the Beta API service\n\nWithout this, fetching energy sensor consumption history will not function properly.\n\nTo fix this warning please follow the guide at the URL by clicking the button below, then restart Home Assistant."
+        },
+        "tuya_iot_mqtt_failed_login": {
+            "title": "Tuya OpenAPI MQTT Not authorized",
+            "description": "The integration \"{name}\" (`{config_entry_id}`) could not connect to the Tuya OpenAPI MQTT queue, something is wrong in your configuration\n\nTo fix this error please follow the guide at the URL by clicking the button below, then restart Home Assistant."
         }
     }
 }

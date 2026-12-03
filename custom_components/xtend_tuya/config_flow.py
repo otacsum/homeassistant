@@ -6,7 +6,7 @@ from typing import Any, cast
 from enum import StrEnum
 from tuya_sharing import LoginControl
 from .lib.tuya_iot import AuthType
-import voluptuous as vol
+import probatio as vol
 from homeassistant.core import callback, HomeAssistant
 from homeassistant.config_entries import (
     ConfigEntry,
@@ -134,7 +134,7 @@ OPTION_STEP_DEFINITION: dict[XTStepId, tuple[str, list[Any], dict[str, Any], boo
         {
             "user_input": None,
             "has_preferences": {
-                f"{mm.XTDevice.XTDevicePreference.COVER_DEVICE_ENTITY}": None
+                f"{mm.XTDevice.XTDevicePreference.COVER_DEVICE_ENTITIES}": None
             },
             "next_step_id": XTStepId.COVER_DEVICE_SETTINGS,
         },
@@ -210,15 +210,20 @@ class XTConfigFlows:
             )
             api.set_dev_channel("hass")
 
-            response = api.connect(
-                username=data[CONF_USERNAME_OT],
-                password=data[CONF_PASSWORD_OT],
-                country_code=data[CONF_COUNTRY_CODE],
-                schema=data[CONF_APP_TYPE],
-            )
+            try:
+                response = api.connect(
+                    username=data[CONF_USERNAME_OT],
+                    password=data[CONF_PASSWORD_OT],
+                    country_code=data[CONF_COUNTRY_CODE],
+                    schema=data[CONF_APP_TYPE],
+                )
 
-            if response.get(TUYA_RESPONSE_SUCCESS, False):
-                break
+                if response.get(TUYA_RESPONSE_SUCCESS, False):
+                    break
+            except Exception:
+                #We will get an exception if the credentials is incorrect
+                #This is expected and nothing needs to be done about it
+                pass
 
         return response, data
 
@@ -353,10 +358,12 @@ class TuyaOptionFlow(OptionsFlow):
         self.selected_device_id: str | None = None
         self.selected_device_next_step_id: str | None = None
         self._device_options: dict[str, str] = {}
+        # runtime_data only exists while the entry is loaded; opening the
+        # options flow on an entry in error / not-loaded state (or mid-removal)
+        # otherwise raises AttributeError and the whole flow 500s.
+        runtime_data = getattr(config_entry, "runtime_data", None)
         self.multi_manager: mm.MultiManager | None = (
-            getattr(config_entry.runtime_data, "multi_manager")
-            if config_entry.runtime_data
-            else None
+            getattr(runtime_data, "multi_manager", None) if runtime_data else None
         )
         if config_entry.options is not None:
             self.options = config_entry.options
@@ -596,9 +603,17 @@ class TuyaOptionFlow(OptionsFlow):
             new_config.temporary_unlock_time = user_input.get(
                 "temporary_unlock_time", None
             )
-            if new_config.temporary_unlock_time is not None and new_config.temporary_unlock_time < 0.1:
+            if (
+                new_config.temporary_unlock_time is not None
+                and new_config.temporary_unlock_time < 0.1
+            ):
                 new_config.temporary_unlock_time = None
-            new_config.lock_unlock_mecanism = user_input.get("lock_unlock_mecanism", XTLockingMechanism.AUTO)
+            new_config.lock_unlock_mecanism = user_input.get(
+                "lock_unlock_mecanism", XTLockingMechanism.AUTO
+            )
+            new_config.lock_status_dpcode = user_input.get("lock_status_dpcode", None)
+            if new_config.lock_status_dpcode == "None":
+                new_config.lock_status_dpcode = None
             lock_entity.set_configurable_properties(new_config)
             await self.multi_manager.storage_manager.save_store()
             self.multi_manager.multi_device_listener.update_device(device=device)
@@ -610,6 +625,12 @@ class TuyaOptionFlow(OptionsFlow):
         if configurable_properties is None:
             return self.async_abort(reason="no_configurable_properties")
 
+        lock_status_dpcode_dict: dict[str, Any] = {
+            str(dpcode): dpcode
+            for dpcode in lock_entity.entity_description.unlock_status_list
+        }
+        lock_status_dpcode_dict["None"] = "None"
+
         return self.async_show_form(
             step_id="lock_device_settings",
             data_schema=vol.Schema(
@@ -618,8 +639,7 @@ class TuyaOptionFlow(OptionsFlow):
                         "temporary_unlock_time",
                         default=(
                             configurable_properties.temporary_unlock_time
-                            if configurable_properties.temporary_unlock_time
-                            is not None
+                            if configurable_properties.temporary_unlock_time is not None
                             else vol.UNDEFINED
                         ),
                     ): vol.All(
@@ -627,15 +647,28 @@ class TuyaOptionFlow(OptionsFlow):
                     ),
                     vol.Required(
                         "lock_unlock_mecanism",
-                        default=configurable_properties.lock_unlock_mecanism
-                            if configurable_properties.lock_unlock_mecanism
-                            is not None
-                            else XTLockingMechanism.AUTO,
+                        default=(
+                            configurable_properties.lock_unlock_mecanism
+                            if configurable_properties.lock_unlock_mecanism is not None
+                            else XTLockingMechanism.AUTO
+                        ),
                     ): vol.In(
                         {
-                            lock_mecanism.value: lock_mecanism.get_human_name(lock_mecanism.value)
+                            lock_mecanism.value: lock_mecanism.get_human_name(
+                                lock_mecanism.value
+                            )
                             for lock_mecanism in XTLockingMechanism
                         }
+                    ),
+                    vol.Optional(
+                        "lock_status_dpcode",
+                        default=(
+                            configurable_properties.lock_status_dpcode
+                            if configurable_properties.lock_status_dpcode is not None
+                            else ""
+                        ),
+                    ): vol.In(
+                        lock_status_dpcode_dict
                     ),
                 }
             ),
@@ -643,7 +676,7 @@ class TuyaOptionFlow(OptionsFlow):
                 "device_name": device.name or "",
             },
         )
-    
+
     async def async_step_cover_device_settings(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
@@ -660,25 +693,27 @@ class TuyaOptionFlow(OptionsFlow):
         if device is None:
             return self.async_abort(reason="device_not_found")
 
-        cover_entity: cover.XTCoverEntity | None = device.get_preference(
-            mm.XTDevice.XTDevicePreference.COVER_DEVICE_ENTITY
+        cover_entities: dict[str, cover.XTCoverEntity] | None = device.get_preference(
+            mm.XTDevice.XTDevicePreference.COVER_DEVICE_ENTITIES
         )
-        if cover_entity is None:
+        if not cover_entities:
             return self.async_abort(reason="cover_entity_not_found")
 
-        configurable_properties: cover.XTCoverConfigurableProperties | None = (
-            cover_entity.get_configurable_properties()
-        )
+        configurable_properties: cover.XTCoverConfigurableProperties | None = None
+        cover_entity: cover.XTCoverEntity | None = None
+        for key in cover_entities:
+            if cover_entities[key] is not None:
+                cover_entity = cover_entities[key]
+                configurable_properties = cover_entity.get_configurable_properties()
+                break
+        if cover_entity is None or configurable_properties is None:
+            return self.async_abort(reason="cover_entity_not_found")
 
         if user_input is not None:
             # Update the configurable properties
             new_config = cover.XTCoverConfigurableProperties()
-            new_config.invert_control = user_input.get(
-                "invert_control", False
-            )
-            new_config.invert_status = user_input.get(
-                "invert_status", False
-            )
+            new_config.invert_control = user_input.get("invert_control", False)
+            new_config.invert_status = user_input.get("invert_status", False)
             new_config.force_virtual_position = user_input.get(
                 "force_virtual_position", False
             )
@@ -693,8 +728,8 @@ class TuyaOptionFlow(OptionsFlow):
                 new_config.update_interval = new_interval
             if configurable_properties is not None:
                 new_config.virtual_position = configurable_properties.virtual_position
-            
-            cover_entity.set_configurable_properties(new_config)
+            for dpcode in cover_entities:
+                cover_entities[dpcode].set_configurable_properties(new_config)
             await self.multi_manager.storage_manager.save_store()
             self.multi_manager.multi_device_listener.update_device(device=device)
             return self.async_create_entry(title="", data=self.options)
@@ -708,28 +743,21 @@ class TuyaOptionFlow(OptionsFlow):
                 {
                     vol.Optional(
                         "invert_control",
-                        default=bool(
-                            configurable_properties.invert_control
-                        ),
+                        default=bool(configurable_properties.invert_control),
                     ): bool,
                     vol.Optional(
                         "invert_status",
-                        default=bool(
-                            configurable_properties.invert_status
-                        ),
+                        default=bool(configurable_properties.invert_status),
                     ): bool,
                     vol.Optional(
                         "force_virtual_position",
-                        default=bool(
-                            configurable_properties.force_virtual_position
-                        ),
+                        default=bool(configurable_properties.force_virtual_position),
                     ): bool,
                     vol.Optional(
                         "open_time",
                         default=(
                             configurable_properties.open_time
-                            if configurable_properties.open_time
-                            is not None
+                            if configurable_properties.open_time is not None
                             else vol.UNDEFINED
                         ),
                     ): vol.All(
@@ -737,17 +765,13 @@ class TuyaOptionFlow(OptionsFlow):
                     ),
                     vol.Optional(
                         "update_interval",
-                        default=(
-                            configurable_properties.update_interval
-                        ),
+                        default=(configurable_properties.update_interval),
                     ): vol.All(
                         vol.Coerce(float),
                     ),
                     vol.Optional(
                         "no_precise_position",
-                        default=bool(
-                            configurable_properties.no_precise_position
-                        ),
+                        default=bool(configurable_properties.no_precise_position),
                     ): bool,
                 }
             ),

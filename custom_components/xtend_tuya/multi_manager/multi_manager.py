@@ -6,12 +6,17 @@ import inspect
 from typing import Any, Literal, Optional, Callable
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers.issue_registry import (
+    IssueSeverity,
+    create_issue,
+)
 from ..lib.tuya_iot.device import (
     PROTOCOL_DEVICE_REPORT,
     PROTOCOL_OTHER,
 )
 from ..const import (
     LOGGER,
+    DOMAIN,
     AllowedPlugins,
     XTDeviceEntityFunctions,
     XTMultiManagerProperties,
@@ -20,6 +25,7 @@ from ..const import (
     XTIRRemoteInformation,
     XTIRRemoteKeysInformation,
     XTLockingMechanism,
+    MESSAGE_SOURCE_TUYA_IOT,
     MESSAGE_SOURCE_TUYA_SHARING,
     XTDeviceWatcherCategory,
     XT_DEVICE_EVENT_NOTIFY_DPCODE,
@@ -79,6 +85,7 @@ from .shared.storage.storage_manager import (
     XTStorageManager,
 )
 import custom_components.xtend_tuya.multi_manager.shared.data_entry.shared_data_entry as shared_data_entry
+from .shared.quota import ControllableQuotaTracker
 
 
 class MultiManager(TuyaManager):
@@ -95,6 +102,9 @@ class MultiManager(TuyaManager):
         self.device_watcher = DeviceWatcher(self)
         self.storage_manager = XTStorageManager(hass, config_entry, self)
         self.accounts: dict[str, XTDeviceManagerInterface] = {}
+        # Per-hub OpenAPI controllable-device quota tracker (created in
+        # setup_entry only for hubs that have a tuya_iot account).
+        self.controllable_quota: ControllableQuotaTracker | None = None
         self.master_device_map: XTDeviceMap = XTDeviceMap({})
         self.is_ready_for_messages = False
         self.pending_messages: list[tuple[str, dict]] = []
@@ -168,6 +178,22 @@ class MultiManager(TuyaManager):
         for account in self.accounts.values():
             await XTEventLoopProtector.execute_out_of_event_loop_and_return(
                 account.on_post_setup
+            )
+        # Controllable-device quota tracker, one per hub. Each xtend hub maps to
+        # one Tuya cloud project with a free-tier cap of 10 controllable devices
+        # per calendar month. We count every device this hub successfully sends a
+        # command to via send_commands. Commands issued from the SmartLife app go
+        # through Tuya's app cloud and never reach send_commands, so they are
+        # naturally excluded; reads don't go through send_commands either. The
+        # hub key is the config entry id (the OpenAPI access_id is not reliably in
+        # config_entry.options in practice — it lives in xtend storage).
+        hub_id = self.config_entry.entry_id
+        self.controllable_quota = ControllableQuotaTracker(self.hass, hub_id)
+        try:
+            await self.controllable_quota.async_load()
+        except Exception:  # noqa: BLE001 - a corrupt quota store must never break hub setup
+            LOGGER.warning(
+                "Failed to load controllable-quota store for hub %s", hub_id
             )
 
     async def setup_entity_parsers(self) -> None:
@@ -456,7 +482,7 @@ class MultiManager(TuyaManager):
         if not dev_id:
             return
 
-        new_message = self._convert_message_for_all_accounts(msg)
+        new_message = self._convert_message_for_all_accounts(msg, source)
         # self.device_watcher.report_message(
         #     dev_id,
         #     f"on_message ({source}) => {msg} <=> {new_message}",
@@ -503,7 +529,7 @@ class MultiManager(TuyaManager):
             return data["status"]
         return None
 
-    def _convert_message_for_all_accounts(self, msg: dict) -> dict:
+    def _convert_message_for_all_accounts(self, msg: dict, source: str | None) -> dict:
         protocol = msg.get("protocol", 0)
         data = msg.get("data", {})
         if protocol == PROTOCOL_DEVICE_REPORT:
@@ -515,6 +541,8 @@ class MultiManager(TuyaManager):
                 if bizData := data.get("bizData", None):
                     if dev_id := bizData.get("devId", None):
                         data["devId"] = dev_id
+        else:
+            LOGGER.warning(f"Received MQTT from {source} with protocol {protocol}: {msg=}")
         return msg
 
     def query_scenes(self) -> list:
@@ -523,7 +551,24 @@ class MultiManager(TuyaManager):
             return_list = append_lists(return_list, account.query_scenes())
         return return_list
 
-    def send_commands(self, device_id: str, commands: list[dict[str, Any]]) -> bool: # type: ignore
+    def _note_controllable_command(self, account, device_id: str) -> None:
+        """Count a successful command toward this hub's controllable-device cap.
+
+        Only commands that actually went out over an OpenAPI (tuya_iot)
+        account consume the cloud project's monthly controllable-device
+        allowance. A hub commonly also holds a tuya_sharing account, and
+        commands served by that one travel the Smart Life pathway and cost
+        nothing against the project quota, so counting them would overstate
+        usage and could trip the warning while the real allowance is
+        untouched. Thread-safe — send_commands runs in an executor.
+        """
+        if self.controllable_quota is None:
+            return
+        if account is None or account.get_type_name() != MESSAGE_SOURCE_TUYA_IOT:
+            return
+        self.controllable_quota.record(device_id)
+
+    def send_commands(self, device_id: str, commands: list[dict[str, Any]]) -> bool:  # type: ignore
         virtual_function_commands: list[dict[str, Any]] = []
         regular_commands: list[dict[str, Any]] = []
         if device := self.device_map.get(device_id, None):
@@ -567,6 +612,7 @@ class MultiManager(TuyaManager):
                     if last_command_result := account.send_command(
                         device_id, regular_command, reverse_filters=False
                     ):
+                        self._note_controllable_command(account, device_id)
                         break
 
                 # If the command failed, try using the other APIs
@@ -575,6 +621,7 @@ class MultiManager(TuyaManager):
                         if last_command_result := account.send_command(
                             device_id, regular_command, reverse_filters=True
                         ):
+                            self._note_controllable_command(account, device_id)
                             break
 
                 # If it still didn't work, try sending the command aliases if they exist
@@ -594,11 +641,13 @@ class MultiManager(TuyaManager):
                             if last_command_result := account.send_command(
                                 device_id, command, reverse_filters=False
                             ):
+                                self._note_controllable_command(account, device_id)
                                 break
                         for account in self.accounts.values():
                             if last_command_result := account.send_command(
                                 device_id, command, reverse_filters=True
                             ):
+                                self._note_controllable_command(account, device_id)
                                 break
                         if last_command_result is True:
                             break
@@ -829,3 +878,28 @@ class MultiManager(TuyaManager):
         self, flow_id: str
     ) -> shared_data_entry.XTFlowDataBase | None:
         return self._user_input_flows.get(flow_id)
+
+    def raise_issue(
+        self,
+        is_fixable: bool,
+        severity: IssueSeverity,
+        translation_key: str,
+        translation_placeholders: dict[str, Any],
+        learn_more_url: str | None = None,
+    ):
+        try:
+            XTEventLoopProtector.execute_out_of_event_loop(
+                create_issue,
+                hass=self.hass,
+                domain=DOMAIN,
+                issue_id=f"{self.config_entry.entry_id}_{translation_key}",
+                issue_domain=DOMAIN,
+                is_fixable=is_fixable,
+                severity=severity,
+                translation_key=translation_key,
+                translation_placeholders=translation_placeholders,
+                learn_more_url=learn_more_url,
+            )
+        except Exception as e:
+            # Prevent failure for any reason on this method
+            LOGGER.error(f"Exception raised during raise_issue: {e}")

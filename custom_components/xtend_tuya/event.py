@@ -15,7 +15,7 @@ from homeassistant.components.event.const import (
     DoorbellEventType,
 )
 from tuya_device_handlers.definition.event import (
-    TuyaEventDefinition,
+    EventDefinition,
     get_default_definition,
 )
 from tuya_device_handlers.device_wrapper.common import (
@@ -158,11 +158,11 @@ def xt_get_default_definition(
     device: XTDevice,
     dpcode: str,
     wrapper_classes: type[DPCodeTypeInformationWrapper] | tuple[type[DPCodeTypeInformationWrapper], ...],  # type: ignore[type-arg]
-) -> TuyaEventDefinition | None:
+) -> EventDefinition | None:
     if isinstance(wrapper_classes, tuple):
         for wrapper_class in wrapper_classes:
             if wrapper := wrapper_class.find_dpcode(device, dpcode):
-                return TuyaEventDefinition(
+                return EventDefinition(
                     event_wrapper=wrapper,
                 )
     else:
@@ -191,7 +191,7 @@ class XTEventEntityDescription(TuyaEventEntityDescription):
         device: XTDevice,
         device_manager: MultiManager,
         description: XTEventEntityDescription,
-        definition: TuyaEventDefinition,
+        definition: EventDefinition,
     ) -> XTEventEntity:
         return XTEventEntity(
             device=device,
@@ -239,6 +239,24 @@ EVENTS: dict[str, tuple[XTEventEntityDescription, ...]] = {
             wrapper_class=XTDoorbellBooleanEventWrapper,
         ),
         XTEventEntityDescription(
+            key=XTDPCode.LOCK_RECORD,
+            translation_key="lock_record",
+            device_class=None,
+            wrapper_class=XTStringEventWrapper,
+        ),
+        XTEventEntityDescription(
+            key=XTDPCode.OPEN_INSIDE,
+            translation_key="open_inside",
+            device_class=None,
+            wrapper_class=XTBooleanEventWrapper,
+        ),
+        XTEventEntityDescription(
+            key=XTDPCode.ALARM_REMINDER,
+            translation_key="lockout_alarm",
+            device_class=None,
+            wrapper_class=XTIntegerEventWrapper,
+        ),
+        XTEventEntityDescription(
             key=XTDPCode.FACE_UNLOCK_USER,
             translation_key="unlock_user",
             translation_placeholders={"user_type": "Face"},
@@ -266,6 +284,12 @@ EVENTS: dict[str, tuple[XTEventEntityDescription, ...]] = {
             key=XTDPCode.IPC_MOVEMENT_DETECT,
             translation_key="ipc_movement_detect",
             device_class=EventDeviceClass.MOTION,
+        ),
+        XTEventEntityDescription(
+            key=XTDPCode.LOCK_ALARM_KIT,
+            translation_key="doorbell",
+            device_class=EventDeviceClass.DOORBELL,
+            wrapper_class=XTDoorbellStringEventWrapper,
         ),
         XTEventEntityDescription(
             key=XTDPCode.PASSWORD_UNLOCK_USER,
@@ -552,7 +576,7 @@ class XTEventEntity(XTEntity, TuyaEventEntity):
         device: XTDevice,
         device_manager: MultiManager,
         description: XTEventEntityDescription,
-        definition: TuyaEventDefinition,
+        definition: EventDefinition,
     ) -> None:
         """Init Tuya event entity."""
         try:
@@ -614,7 +638,7 @@ class XTEventEntity(XTEntity, TuyaEventEntity):
         device: XTDevice,
         device_manager: MultiManager,
         description: XTEventEntityDescription,
-        definition: TuyaEventDefinition,
+        definition: EventDefinition,
     ) -> XTEventEntity:
         if hasattr(description, "get_entity_instance") and callable(
             getattr(description, "get_entity_instance")
